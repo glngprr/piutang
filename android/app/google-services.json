@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "829161146721",
+    "project_id": "piutang-f5bcb",
+    "storage_bucket": "piutang-f5bcb.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:829161146721:android:eca0a76af6baf1fa379d20",
+        "android_client_info": {
+          "package_name": "com.example.piutang"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBFob3hBnCuGPquxun0Ty2uWXAbyTLAWlk"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
