@@ -1,0 +1,48 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isValidCustomerPayload(data, customerId) {
+      return data.keys().hasAll(['id', 'user_id', 'name', 'is_archived'])
+        && data.keys().hasOnly(['id', 'user_id', 'name', 'phone', 'is_archived'])
+        && data.id is string
+        && data.id == customerId
+        && data.user_id is string
+        && data.user_id.size() > 0
+        && data.name is string
+        && data.name.trim().size() > 0
+        && (!('phone' in data) || data.phone == null || data.phone is string)
+        && data.is_archived is bool;
+    }
+
+    match /customers/{customerId} {
+      // Pemilik hanya dapat membaca data pelanggan miliknya sendiri.
+      allow read: if isSignedIn()
+        && resource.data.user_id == request.auth.uid;
+
+      // Pemilik hanya dapat membuat dokumen pelanggan dengan UID miliknya
+      // dan status awal is_archived = false.
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.is_archived == false
+        && isValidCustomerPayload(request.resource.data, customerId);
+
+      // Pemilik hanya dapat memperbarui pelanggan aktif miliknya sendiri
+      // (termasuk mengarsipkan), tanpa mengubah id, user_id, maupun
+      // membuka kembali pelanggan yang sudah diarsipkan.
+      allow update: if isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && resource.data.is_archived == false
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.id == resource.data.id
+        && isValidCustomerPayload(request.resource.data, customerId);
+
+      // Penghapusan permanen dilarang; gunakan arsip (is_archived = true).
+      allow delete: if false;
+    }
+  }
+}
