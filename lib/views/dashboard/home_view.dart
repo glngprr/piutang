@@ -41,6 +41,12 @@ class HomeView extends GetView<AuthController> {
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
+            onPressed: () => Get.toNamed(Routes.customers),
+            icon: const Icon(Icons.people_outline),
+            label: const Text('Kelola Pelanggan'),
+          ),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
             onPressed: () => Get.toNamed(Routes.profile),
             icon: const Icon(Icons.person_outline),
             label: const Text('Buka Profil'),

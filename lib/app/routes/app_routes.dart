@@ -5,4 +5,6 @@ abstract class Routes {
   static const String register = '/register';
   static const String home = '/home';
   static const String profile = '/profile';
+  static const String customers = '/customers';
+  static const String customerForm = '/customers/form';
 }
