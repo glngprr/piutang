@@ -5,15 +5,22 @@ import 'package:piutang/app/bindings/initial_binding.dart';
 import 'package:piutang/app/routes/app_pages.dart';
 import 'package:piutang/app/routes/app_routes.dart';
 import 'package:piutang/firebase_options.dart';
+import 'package:piutang/services/auth_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  runApp(const PiutangApp());
+
+  // Pulihkan status login sebelum aplikasi digambar.
+  final hasSession = await AuthService().hasActiveSession();
+
+  runApp(PiutangApp(initialRoute: hasSession ? Routes.home : Routes.login));
 }
 
 class PiutangApp extends StatelessWidget {
-  const PiutangApp({super.key});
+  const PiutangApp({super.key, required this.initialRoute});
+
+  final String initialRoute;
 
   @override
   Widget build(BuildContext context) {
@@ -22,7 +29,7 @@ class PiutangApp extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
       initialBinding: InitialBinding(),
-      initialRoute: Routes.home,
+      initialRoute: initialRoute,
       getPages: AppPages.pages,
     );
   }
