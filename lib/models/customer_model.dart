@@ -37,7 +37,9 @@ class CustomerModel {
 
     final rawPhone = map['phone'];
     if (rawPhone != null && rawPhone is! String) {
-      throw const FormatException('Field "phone" harus berupa String atau null.');
+      throw const FormatException(
+        'Field "phone" harus berupa String atau null.',
+      );
     }
 
     return CustomerModel(
