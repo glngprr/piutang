@@ -1,5 +1,33 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collection: customers
+// Document ID: {customerId} (client-generated UUID v4)
+// Fields:
+//   - id: string (required, immutable, == customerId)
+//   - user_id: string (required, immutable, == request.auth.uid)
+//   - name: string (required, non-empty after trim)
+//   - phone: string or null (optional)
+//   - is_archived: bool (required; false on create)
+//
+// Collection: debts
+// Document ID: {debtId} (client-generated UUID v4)
+// Fields:
+//   - id: string (required, immutable, == debtId, size <= 128)
+//   - user_id: string (required, immutable, == request.auth.uid, size 1..128)
+//   - customer_id: string (required, non-empty after trim, size <= 128)
+//   - description: string (required, non-empty after trim, size <= 1000)
+//   - total_amount: int (required, > 0)
+//   - paid_amount: int (required, >= 0 && <= total_amount)
+//   - transaction_date: string (required, ISO-8601 date string, size 1..64)
+//   - due_date: string (required, ISO-8601 date string, size 1..64)
+//   - is_archived: bool (required; false on create)
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
     function isSignedIn() {
@@ -16,6 +44,55 @@ service cloud.firestore {
         && data.name is string
         && data.name.trim().size() > 0
         && (!('phone' in data) || data.phone == null || data.phone is string)
+        && data.is_archived is bool;
+    }
+
+    function isValidDebtPayload(data, debtId) {
+      return data.keys().hasAll([
+          'id',
+          'user_id',
+          'customer_id',
+          'description',
+          'total_amount',
+          'paid_amount',
+          'transaction_date',
+          'due_date',
+          'is_archived'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'user_id',
+          'customer_id',
+          'description',
+          'total_amount',
+          'paid_amount',
+          'transaction_date',
+          'due_date',
+          'is_archived'
+        ])
+        && data.id is string
+        && data.id == debtId
+        && data.id.size() <= 128
+        && data.user_id is string
+        && data.user_id.size() > 0
+        && data.user_id.size() <= 128
+        && data.customer_id is string
+        && data.customer_id.trim().size() > 0
+        && data.customer_id.size() <= 128
+        && data.description is string
+        && data.description.trim().size() > 0
+        && data.description.size() <= 1000
+        && data.total_amount is int
+        && data.total_amount > 0
+        && data.paid_amount is int
+        && data.paid_amount >= 0
+        && data.paid_amount <= data.total_amount
+        && data.transaction_date is string
+        && data.transaction_date.size() > 0
+        && data.transaction_date.size() <= 64
+        && data.due_date is string
+        && data.due_date.size() > 0
+        && data.due_date.size() <= 64
         && data.is_archived is bool;
     }
 
@@ -52,6 +129,43 @@ service cloud.firestore {
       allow delete: if isSignedIn()
         && resource.data.user_id == request.auth.uid
         && resource.data.is_archived == true;
+    }
+
+    match /debts/{debtId} {
+      // Pemilik hanya dapat membaca transaksi utang miliknya sendiri.
+      allow read: if isSignedIn()
+        && resource.data.user_id == request.auth.uid;
+
+      // Pemilik hanya dapat membuat transaksi utang dengan UID miliknya
+      // dan status awal is_archived = false.
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && request.resource.data.is_archived == false
+        && isValidDebtPayload(request.resource.data, debtId);
+
+      // Pemilik hanya dapat memperbarui transaksi utang aktif miliknya sendiri
+      // (termasuk mengarsipkan), atau memulihkan transaksi terarsip dengan
+      // hanya mengubah is_archived dari true menjadi false.
+      allow update: if isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && request.resource.data.user_id == resource.data.user_id
+        && request.resource.data.id == resource.data.id
+        && isValidDebtPayload(request.resource.data, debtId)
+        && (
+          resource.data.is_archived == false
+          || (
+            resource.data.is_archived == true
+            && request.resource.data.is_archived == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_archived'])
+          )
+        );
+
+      // Pemilik hanya dapat menghapus permanen transaksi utang yang sudah
+      // diarsipkan dan belum memiliki pembayaran (BR-12).
+      allow delete: if isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && resource.data.is_archived == true
+        && resource.data.paid_amount == 0;
     }
   }
 }

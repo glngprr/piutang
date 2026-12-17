@@ -1,13 +1,21 @@
 import 'package:get/get.dart';
 import 'package:piutang/models/customer_model.dart';
+import 'package:piutang/services/customer_repository.dart';
 import 'package:piutang/services/firestore_service.dart';
 
 /// Mengelola state daftar pelanggan aktif dan operasi CRUD pelanggan melalui
-/// [FirestoreService].
+/// [CustomerRepository] (SQLite + Firestore) atau [FirestoreService].
 class CustomerController extends GetxController {
-  CustomerController(this._firestoreService);
+  CustomerController(
+    this._firestoreService, {
+    this._repository,
+  });
 
   final FirestoreService _firestoreService;
+  final CustomerRepository? _repository;
+
+  /// `true` apabila data terakhir dibaca/disimpan dalam mode offline (SQLite).
+  final RxBool isOfflineMode = false.obs;
 
   /// Daftar pelanggan aktif (`is_archived == false`) milik pemilik warung.
   final RxList<CustomerModel> customers = <CustomerModel>[].obs;
@@ -44,14 +52,20 @@ class CustomerController extends GetxController {
 
   void clearError() => errorMessage.value = null;
 
-  /// Memuat daftar pelanggan aktif dari [FirestoreService].
+  /// Memuat daftar pelanggan aktif dari [CustomerRepository] atau [FirestoreService].
   Future<void> fetchCustomers() async {
     if (isLoading.value) return;
     isLoading.value = true;
     errorMessage.value = null;
 
     try {
-      final result = await _firestoreService.getActiveCustomers();
+      final repo = _repository;
+      final result = repo != null
+          ? await repo.getActiveCustomers()
+          : await _firestoreService.getActiveCustomers();
+      if (repo != null) {
+        isOfflineMode.value = repo.lastReadFromOffline;
+      }
       customers.assignAll(result);
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
@@ -62,14 +76,20 @@ class CustomerController extends GetxController {
     }
   }
 
-  /// Memuat daftar pelanggan terarsip dari [FirestoreService].
+  /// Memuat daftar pelanggan terarsip dari [CustomerRepository] atau [FirestoreService].
   Future<void> fetchArchivedCustomers() async {
     if (isLoadingArchived.value) return;
     isLoadingArchived.value = true;
     errorMessage.value = null;
 
     try {
-      final result = await _firestoreService.getArchivedCustomers();
+      final repo = _repository;
+      final result = repo != null
+          ? await repo.getArchivedCustomers()
+          : await _firestoreService.getArchivedCustomers();
+      if (repo != null) {
+        isOfflineMode.value = repo.lastReadFromOffline;
+      }
       archivedCustomers.assignAll(result);
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
@@ -80,7 +100,7 @@ class CustomerController extends GetxController {
     }
   }
 
-  /// Menambahkan pelanggan baru ke Firestore dan memperbarui daftar aktif.
+  /// Menambahkan pelanggan baru dan memperbarui daftar aktif.
   /// Mengembalikan `true` jika berhasil, `false` jika validasi atau simpan gagal.
   Future<bool> addCustomer({
     required String name,
@@ -98,10 +118,19 @@ class CustomerController extends GetxController {
     errorMessage.value = null;
 
     try {
-      final created = await _firestoreService.createCustomer(
-        name: name.trim(),
-        phone: normalizePhone(phone),
-      );
+      final repo = _repository;
+      final created = repo != null
+          ? await repo.createCustomer(
+              name: name.trim(),
+              phone: normalizePhone(phone),
+            )
+          : await _firestoreService.createCustomer(
+              name: name.trim(),
+              phone: normalizePhone(phone),
+            );
+      if (repo != null) {
+        isOfflineMode.value = repo.lastReadFromOffline;
+      }
       customers.add(created);
       return true;
     } on FirestoreServiceException catch (e) {
@@ -134,11 +163,21 @@ class CustomerController extends GetxController {
     errorMessage.value = null;
 
     try {
-      final updated = await _firestoreService.updateCustomer(
-        customerId: customerId,
-        name: name.trim(),
-        phone: normalizePhone(phone),
-      );
+      final repo = _repository;
+      final updated = repo != null
+          ? await repo.updateCustomer(
+              customerId: customerId,
+              name: name.trim(),
+              phone: normalizePhone(phone),
+            )
+          : await _firestoreService.updateCustomer(
+              customerId: customerId,
+              name: name.trim(),
+              phone: normalizePhone(phone),
+            );
+      if (repo != null) {
+        isOfflineMode.value = repo.lastReadFromOffline;
+      }
       final index = customers.indexWhere((c) => c.id == updated.id);
       if (index != -1) {
         customers[index] = updated;
@@ -164,7 +203,13 @@ class CustomerController extends GetxController {
     errorMessage.value = null;
 
     try {
-      await _firestoreService.archiveCustomer(customerId);
+      final repo = _repository;
+      if (repo != null) {
+        await repo.archiveCustomer(customerId);
+        isOfflineMode.value = repo.lastReadFromOffline;
+      } else {
+        await _firestoreService.archiveCustomer(customerId);
+      }
       customers.removeWhere((c) => c.id == customerId);
       return true;
     } on FirestoreServiceException catch (e) {
@@ -187,7 +232,13 @@ class CustomerController extends GetxController {
     errorMessage.value = null;
 
     try {
-      final restored = await _firestoreService.restoreCustomer(customerId);
+      final repo = _repository;
+      final restored = repo != null
+          ? await repo.restoreCustomer(customerId)
+          : await _firestoreService.restoreCustomer(customerId);
+      if (repo != null) {
+        isOfflineMode.value = repo.lastReadFromOffline;
+      }
       archivedCustomers.removeWhere((c) => c.id == customerId);
       if (!customers.any((c) => c.id == restored.id)) {
         customers.add(restored);
@@ -204,8 +255,8 @@ class CustomerController extends GetxController {
     }
   }
 
-  /// Menghapus permanen pelanggan yang sudah diarsipkan dari Firestore dan
-  /// menghapusnya dari daftar arsip lokal.
+  /// Menghapus permanen pelanggan yang sudah diarsipkan dan menghapusnya
+  /// dari daftar arsip lokal.
   Future<bool> deleteCustomer(String customerId) async {
     if (isSaving.value) return false;
 
@@ -213,7 +264,13 @@ class CustomerController extends GetxController {
     errorMessage.value = null;
 
     try {
-      await _firestoreService.deleteCustomer(customerId);
+      final repo = _repository;
+      if (repo != null) {
+        await repo.deleteCustomer(customerId);
+        isOfflineMode.value = repo.lastReadFromOffline;
+      } else {
+        await _firestoreService.deleteCustomer(customerId);
+      }
       archivedCustomers.removeWhere((c) => c.id == customerId);
       return true;
     } on FirestoreServiceException catch (e) {
