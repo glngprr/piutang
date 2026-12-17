@@ -32,14 +32,21 @@ service cloud.firestore {
         && isValidCustomerPayload(request.resource.data, customerId);
 
       // Pemilik hanya dapat memperbarui pelanggan aktif miliknya sendiri
-      // (termasuk mengarsipkan), tanpa mengubah id, user_id, maupun
-      // membuka kembali pelanggan yang sudah diarsipkan.
+      // (termasuk mengarsipkan), atau memulihkan pelanggan terarsip dengan
+      // hanya mengubah is_archived dari true menjadi false.
       allow update: if isSignedIn()
         && resource.data.user_id == request.auth.uid
-        && resource.data.is_archived == false
         && request.resource.data.user_id == resource.data.user_id
         && request.resource.data.id == resource.data.id
-        && isValidCustomerPayload(request.resource.data, customerId);
+        && isValidCustomerPayload(request.resource.data, customerId)
+        && (
+          resource.data.is_archived == false
+          || (
+            resource.data.is_archived == true
+            && request.resource.data.is_archived == false
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['is_archived'])
+          )
+        );
 
       // Penghapusan permanen dilarang; gunakan arsip (is_archived = true).
       allow delete: if false;

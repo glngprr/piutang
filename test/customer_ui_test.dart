@@ -9,6 +9,7 @@ import 'package:piutang/app/routes/app_routes.dart';
 import 'package:piutang/controllers/customer_controller.dart';
 import 'package:piutang/models/customer_model.dart';
 import 'package:piutang/services/firestore_service.dart';
+import 'package:piutang/views/customers/archived_customer_list_view.dart';
 import 'package:piutang/views/customers/customer_form_view.dart';
 import 'package:piutang/views/customers/customer_list_view.dart';
 
@@ -53,6 +54,17 @@ class _FakeCustomerDataSource implements CustomerDataSource {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> getArchivedCustomers(String userId) async {
+    await _waitAndMaybeThrow();
+    return storage.values
+        .where(
+          (doc) => doc['user_id'] == userId && doc['is_archived'] == true,
+        )
+        .map((doc) => Map<String, dynamic>.from(doc))
+        .toList();
+  }
+
+  @override
   Future<Map<String, dynamic>?> getCustomerById(String customerId) async {
     await _waitAndMaybeThrow();
     final doc = storage[customerId];
@@ -76,6 +88,14 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     final existing = storage[customerId];
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': true};
+  }
+
+  @override
+  Future<void> restoreCustomer(String customerId) async {
+    await _waitAndMaybeThrow();
+    final existing = storage[customerId];
+    if (existing == null) return;
+    storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
 }
 
@@ -115,7 +135,9 @@ void main() {
         ),
         ...AppPages.pages.where(
           (page) =>
-              page.name == Routes.customers || page.name == Routes.customerForm,
+              page.name == Routes.customers ||
+              page.name == Routes.archivedCustomers ||
+              page.name == Routes.customerForm,
         ),
       ],
     );
@@ -296,6 +318,63 @@ void main() {
         Get.find<CustomerController>().customers,
         isA<List<CustomerModel>>(),
       );
+    });
+
+    testWidgets('halaman arsip menampilkan empty state ketika arsip kosong',
+        (tester) async {
+      await tester
+          .pumpWidget(buildTestApp(initialRoute: Routes.archivedCustomers));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ArchivedCustomerListView), findsOneWidget);
+      expect(find.text('Belum ada pelanggan yang diarsipkan'), findsOneWidget);
+    });
+
+    testWidgets(
+        'pulihkan pelanggan dari halaman arsip mengembalikan ke daftar aktif',
+        (tester) async {
+      fakeDataSource.storage['cust-arch'] = <String, dynamic>{
+        'id': 'cust-arch',
+        'user_id': 'owner-1',
+        'name': 'Pak Joko',
+        'phone': '08777',
+        'is_archived': true,
+      };
+
+      await tester.pumpWidget(buildTestApp(initialRoute: Routes.customers));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pak Joko'), findsNothing);
+
+      await tester.tap(find.byTooltip('Arsip Pelanggan'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ArchivedCustomerListView), findsOneWidget);
+      expect(find.text('Pak Joko'), findsOneWidget);
+      expect(find.text('08777'), findsOneWidget);
+
+      await tester.tap(find.text('Pulihkan'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pulihkan Pelanggan'), findsOneWidget);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Pulihkan'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Belum ada pelanggan yang diarsipkan'), findsOneWidget);
+      expect(fakeDataSource.storage['cust-arch']?['is_archived'], isFalse);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(CustomerListView), findsOneWidget);
+      expect(find.text('Pak Joko'), findsOneWidget);
     });
   });
 }

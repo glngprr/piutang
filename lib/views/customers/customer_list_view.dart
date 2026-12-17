@@ -34,6 +34,11 @@ class _CustomerListViewState extends State<CustomerListView> {
     Get.toNamed(Routes.customerForm, arguments: customer);
   }
 
+  void _openArchivedCustomers() {
+    _controller.clearError();
+    Get.toNamed(Routes.archivedCustomers);
+  }
+
   Future<void> _confirmArchive(CustomerModel customer) async {
     if (_controller.isSaving.value) return;
 
@@ -82,7 +87,16 @@ class _CustomerListViewState extends State<CustomerListView> {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Daftar Pelanggan')),
+      appBar: AppBar(
+        title: const Text('Daftar Pelanggan'),
+        actions: [
+          IconButton(
+            tooltip: 'Arsip Pelanggan',
+            icon: const Icon(Icons.inventory_2_outlined),
+            onPressed: _openArchivedCustomers,
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: _openAddForm,
         icon: const Icon(Icons.person_add_outlined),

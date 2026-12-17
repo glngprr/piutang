@@ -12,8 +12,14 @@ class CustomerController extends GetxController {
   /// Daftar pelanggan aktif (`is_archived == false`) milik pemilik warung.
   final RxList<CustomerModel> customers = <CustomerModel>[].obs;
 
-  /// `true` saat sedang memuat daftar pelanggan.
+  /// Daftar pelanggan terarsip (`is_archived == true`) milik pemilik warung.
+  final RxList<CustomerModel> archivedCustomers = <CustomerModel>[].obs;
+
+  /// `true` saat sedang memuat daftar pelanggan aktif.
   final RxBool isLoading = false.obs;
+
+  /// `true` saat sedang memuat daftar pelanggan terarsip.
+  final RxBool isLoadingArchived = false.obs;
 
   /// `true` saat sedang menyimpan, memperbarui, atau mengarsipkan pelanggan.
   final RxBool isSaving = false.obs;
@@ -53,6 +59,24 @@ class CustomerController extends GetxController {
       errorMessage.value = 'Terjadi kesalahan saat memuat data pelanggan.';
     } finally {
       isLoading.value = false;
+    }
+  }
+
+  /// Memuat daftar pelanggan terarsip dari [FirestoreService].
+  Future<void> fetchArchivedCustomers() async {
+    if (isLoadingArchived.value) return;
+    isLoadingArchived.value = true;
+    errorMessage.value = null;
+
+    try {
+      final result = await _firestoreService.getArchivedCustomers();
+      archivedCustomers.assignAll(result);
+    } on FirestoreServiceException catch (e) {
+      errorMessage.value = _messageFromException(e);
+    } catch (_) {
+      errorMessage.value = 'Terjadi kesalahan saat memuat daftar arsip pelanggan.';
+    } finally {
+      isLoadingArchived.value = false;
     }
   }
 
@@ -148,6 +172,32 @@ class CustomerController extends GetxController {
       return false;
     } catch (_) {
       errorMessage.value = 'Terjadi kesalahan saat mengarsipkan pelanggan.';
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
+  /// Memulihkan pelanggan terarsip ke daftar pelanggan aktif.
+  /// Mengembalikan `true` jika berhasil.
+  Future<bool> restoreCustomer(String customerId) async {
+    if (isSaving.value) return false;
+
+    isSaving.value = true;
+    errorMessage.value = null;
+
+    try {
+      final restored = await _firestoreService.restoreCustomer(customerId);
+      archivedCustomers.removeWhere((c) => c.id == customerId);
+      if (!customers.any((c) => c.id == restored.id)) {
+        customers.add(restored);
+      }
+      return true;
+    } on FirestoreServiceException catch (e) {
+      errorMessage.value = _messageFromException(e);
+      return false;
+    } catch (_) {
+      errorMessage.value = 'Terjadi kesalahan saat memulihkan pelanggan.';
       return false;
     } finally {
       isSaving.value = false;

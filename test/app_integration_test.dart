@@ -111,6 +111,17 @@ class _FakeCustomerDataSource implements CustomerDataSource {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> getArchivedCustomers(String userId) async {
+    _maybeThrow();
+    return storage.values
+        .where(
+          (doc) => doc['user_id'] == userId && doc['is_archived'] == true,
+        )
+        .map((doc) => Map<String, dynamic>.from(doc))
+        .toList();
+  }
+
+  @override
   Future<Map<String, dynamic>?> getCustomerById(String customerId) async {
     _maybeThrow();
     final doc = storage[customerId];
@@ -134,6 +145,14 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     final existing = storage[customerId];
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': true};
+  }
+
+  @override
+  Future<void> restoreCustomer(String customerId) async {
+    _maybeThrow();
+    final existing = storage[customerId];
+    if (existing == null) return;
+    storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
 }
 

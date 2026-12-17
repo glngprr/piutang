@@ -41,6 +41,8 @@ abstract class CustomerDataSource {
 
   Future<List<Map<String, dynamic>>> getActiveCustomers(String userId);
 
+  Future<List<Map<String, dynamic>>> getArchivedCustomers(String userId);
+
   Future<Map<String, dynamic>?> getCustomerById(String customerId);
 
   Future<void> updateCustomer(
@@ -49,6 +51,8 @@ abstract class CustomerDataSource {
   );
 
   Future<void> archiveCustomer(String customerId);
+
+  Future<void> restoreCustomer(String customerId);
 }
 
 class _FirebaseCustomerDataSource implements CustomerDataSource {
@@ -72,6 +76,20 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
     final snapshot = await _collection
         .where('user_id', isEqualTo: userId)
         .where('is_archived', isEqualTo: false)
+        .get();
+
+    return snapshot.docs.map((doc) {
+      final data = Map<String, dynamic>.from(doc.data());
+      data['id'] ??= doc.id;
+      return data;
+    }).toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getArchivedCustomers(String userId) async {
+    final snapshot = await _collection
+        .where('user_id', isEqualTo: userId)
+        .where('is_archived', isEqualTo: true)
         .get();
 
     return snapshot.docs.map((doc) {
@@ -106,6 +124,13 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
   Future<void> archiveCustomer(String customerId) {
     return _collection.doc(customerId).update(<String, dynamic>{
       'is_archived': true,
+    });
+  }
+
+  @override
+  Future<void> restoreCustomer(String customerId) {
+    return _collection.doc(customerId).update(<String, dynamic>{
+      'is_archived': false,
     });
   }
 }
@@ -268,6 +293,30 @@ class FirestoreService {
     }
   }
 
+  /// Mengambil daftar pelanggan terarsip (`is_archived == true`) milik pemilik
+  /// yang sedang login.
+  Future<List<CustomerModel>> getArchivedCustomers() async {
+    try {
+      final uid = _requireAuthenticatedUid();
+      final docs = await _dataSource.getArchivedCustomers(uid);
+
+      final customers = <CustomerModel>[];
+      for (final doc in docs) {
+        if (doc['user_id'] != uid) {
+          throw const FirestoreServiceException(
+            FirestoreErrorCode.unauthorized,
+            'Customer document does not belong to the authenticated owner.',
+          );
+        }
+        if (doc['is_archived'] != true) continue;
+        customers.add(CustomerModel.fromMap(doc));
+      }
+      return customers;
+    } catch (e) {
+      _rethrowMapped(e);
+    }
+  }
+
   /// Mengambil pelanggan berdasarkan ID dokumen, termasuk yang sudah diarsipkan,
   /// setelah memverifikasi kepemilikan. Mengembalikan `null` jika tidak ada.
   Future<CustomerModel?> getCustomerById(String customerId) async {
@@ -356,6 +405,40 @@ class FirestoreService {
       }
 
       await _dataSource.archiveCustomer(validId);
+    } catch (e) {
+      _rethrowMapped(e);
+    }
+  }
+
+  /// Memulihkan pelanggan terarsip (`is_archived = false`) tanpa mengubah
+  /// field lain maupun membuat dokumen baru.
+  Future<CustomerModel> restoreCustomer(String customerId) async {
+    try {
+      final uid = _requireAuthenticatedUid();
+      final validId = _requireNonEmpty(customerId, 'customerId');
+
+      final existingDoc = await _dataSource.getCustomerById(validId);
+      if (existingDoc == null) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.notFound,
+          'Customer document not found.',
+        );
+      }
+      if (existingDoc['user_id'] != uid) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.unauthorized,
+          'Cannot restore another owner\'s customer document.',
+        );
+      }
+      if (existingDoc['is_archived'] != true) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Customer is already active.',
+        );
+      }
+
+      await _dataSource.restoreCustomer(validId);
+      return CustomerModel.fromMap(existingDoc);
     } catch (e) {
       _rethrowMapped(e);
     }

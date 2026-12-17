@@ -35,6 +35,17 @@ class _FakeCustomerDataSource implements CustomerDataSource {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> getArchivedCustomers(String userId) async {
+    _throwIfConfigured();
+    return storage.values
+        .where(
+          (doc) => doc['user_id'] == userId && doc['is_archived'] == true,
+        )
+        .map((doc) => Map<String, dynamic>.from(doc))
+        .toList();
+  }
+
+  @override
   Future<Map<String, dynamic>?> getCustomerById(String customerId) async {
     _throwIfConfigured();
     final doc = storage[customerId];
@@ -58,6 +69,14 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     final existing = storage[customerId];
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': true};
+  }
+
+  @override
+  Future<void> restoreCustomer(String customerId) async {
+    _throwIfConfigured();
+    final existing = storage[customerId];
+    if (existing == null) return;
+    storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
 }
 
@@ -319,6 +338,96 @@ void main() {
       expect(id1, matches(uuidV4Pattern));
       expect(id2, matches(uuidV4Pattern));
       expect(id1, isNot(equals(id2)));
+    });
+
+    test('restoreCustomer memulihkan pelanggan terarsip tanpa mengubah field lain',
+        () async {
+      fakeDataSource.storage['cust-archived'] = <String, dynamic>{
+        'id': 'cust-archived',
+        'user_id': 'owner-1',
+        'name': 'Siti',
+        'phone': '08999',
+        'is_archived': true,
+      };
+
+      final restored = await service.restoreCustomer('cust-archived');
+
+      expect(restored.id, 'cust-archived');
+      expect(restored.userId, 'owner-1');
+      expect(restored.name, 'Siti');
+      expect(restored.phone, '08999');
+
+      final stored = fakeDataSource.storage['cust-archived']!;
+      expect(stored['is_archived'], isFalse);
+      expect(stored['id'], 'cust-archived');
+      expect(stored['user_id'], 'owner-1');
+      expect(stored['name'], 'Siti');
+      expect(stored['phone'], '08999');
+    });
+
+    test('restoreCustomer menolak pelanggan yang tidak ditemukan', () async {
+      await expectLater(
+        service.restoreCustomer('tidak-ada'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.notFound,
+          ),
+        ),
+      );
+    });
+
+    test('restoreCustomer menolak pelanggan milik pemilik lain', () async {
+      fakeDataSource.storage['cust-other'] = <String, dynamic>{
+        'id': 'cust-other',
+        'user_id': 'owner-2',
+        'name': 'Orang Lain',
+        'phone': null,
+        'is_archived': true,
+      };
+
+      await expectLater(
+        service.restoreCustomer('cust-other'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.unauthorized,
+          ),
+        ),
+      );
+    });
+
+    test('restoreCustomer menolak pelanggan yang sudah aktif', () async {
+      await service.createCustomer(name: 'Aktif');
+
+      await expectLater(
+        service.restoreCustomer('cust-1'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.invalidData,
+          ),
+        ),
+      );
+    });
+
+    test('restoreCustomer menolak ketika tidak ada pemilik yang login',
+        () async {
+      currentUid = null;
+
+      await expectLater(
+        service.restoreCustomer('cust-1'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.unauthenticated,
+          ),
+        ),
+      );
     });
   });
 }

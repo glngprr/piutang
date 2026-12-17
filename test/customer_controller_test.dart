@@ -48,6 +48,17 @@ class _FakeCustomerDataSource implements CustomerDataSource {
   }
 
   @override
+  Future<List<Map<String, dynamic>>> getArchivedCustomers(String userId) async {
+    await _waitAndMaybeThrow();
+    return storage.values
+        .where(
+          (doc) => doc['user_id'] == userId && doc['is_archived'] == true,
+        )
+        .map((doc) => Map<String, dynamic>.from(doc))
+        .toList();
+  }
+
+  @override
   Future<Map<String, dynamic>?> getCustomerById(String customerId) async {
     await _waitAndMaybeThrow();
     final doc = storage[customerId];
@@ -71,6 +82,14 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     final existing = storage[customerId];
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': true};
+  }
+
+  @override
+  Future<void> restoreCustomer(String customerId) async {
+    await _waitAndMaybeThrow();
+    final existing = storage[customerId];
+    if (existing == null) return;
+    storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
 }
 
@@ -236,6 +255,39 @@ void main() {
 
       final boundController = Get.find<CustomerController>();
       expect(boundController, isA<CustomerController>());
+    });
+
+    test('fetchArchivedCustomers dan restoreCustomer memperbarui state lokal',
+        () async {
+      fakeDataSource.storage['cust-arch'] = <String, dynamic>{
+        'id': 'cust-arch',
+        'user_id': 'owner-1',
+        'name': 'Pelanggan Arsip',
+        'phone': '08555',
+        'is_archived': true,
+      };
+
+      await controller.fetchArchivedCustomers();
+      expect(controller.isLoadingArchived.value, isFalse);
+      expect(controller.archivedCustomers.length, 1);
+
+      final success = await controller.restoreCustomer('cust-arch');
+
+      expect(success, isTrue);
+      expect(controller.isSaving.value, isFalse);
+      expect(controller.errorMessage.value, isNull);
+      expect(controller.archivedCustomers, isEmpty);
+      expect(controller.customers.length, 1);
+      expect(controller.customers.first.id, 'cust-arch');
+    });
+
+    test('restoreCustomer menangani error service dan mereset isSaving',
+        () async {
+      final success = await controller.restoreCustomer('tidak-ada');
+
+      expect(success, isFalse);
+      expect(controller.isSaving.value, isFalse);
+      expect(controller.errorMessage.value, 'Data pelanggan tidak ditemukan.');
     });
   });
 }
