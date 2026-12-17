@@ -204,6 +204,29 @@ class CustomerController extends GetxController {
     }
   }
 
+  /// Menghapus permanen pelanggan yang sudah diarsipkan dari Firestore dan
+  /// menghapusnya dari daftar arsip lokal.
+  Future<bool> deleteCustomer(String customerId) async {
+    if (isSaving.value) return false;
+
+    isSaving.value = true;
+    errorMessage.value = null;
+
+    try {
+      await _firestoreService.deleteCustomer(customerId);
+      archivedCustomers.removeWhere((c) => c.id == customerId);
+      return true;
+    } on FirestoreServiceException catch (e) {
+      errorMessage.value = _messageFromException(e);
+      return false;
+    } catch (_) {
+      errorMessage.value = 'Terjadi kesalahan saat menghapus pelanggan.';
+      return false;
+    } finally {
+      isSaving.value = false;
+    }
+  }
+
   static String _messageFromException(FirestoreServiceException exception) {
     switch (exception.code) {
       case FirestoreErrorCode.unauthenticated:

@@ -53,6 +53,8 @@ abstract class CustomerDataSource {
   Future<void> archiveCustomer(String customerId);
 
   Future<void> restoreCustomer(String customerId);
+
+  Future<void> deleteCustomer(String customerId);
 }
 
 class _FirebaseCustomerDataSource implements CustomerDataSource {
@@ -132,6 +134,11 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
     return _collection.doc(customerId).update(<String, dynamic>{
       'is_archived': false,
     });
+  }
+
+  @override
+  Future<void> deleteCustomer(String customerId) {
+    return _collection.doc(customerId).delete();
   }
 }
 
@@ -439,6 +446,39 @@ class FirestoreService {
 
       await _dataSource.restoreCustomer(validId);
       return CustomerModel.fromMap(existingDoc);
+    } catch (e) {
+      _rethrowMapped(e);
+    }
+  }
+
+  /// Menghapus dokumen pelanggan yang sudah diarsipkan secara permanen dari
+  /// Firestore tanpa menyentuh koleksi lain.
+  Future<void> deleteCustomer(String customerId) async {
+    try {
+      final uid = _requireAuthenticatedUid();
+      final validId = _requireNonEmpty(customerId, 'customerId');
+
+      final existingDoc = await _dataSource.getCustomerById(validId);
+      if (existingDoc == null) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.notFound,
+          'Customer document not found.',
+        );
+      }
+      if (existingDoc['user_id'] != uid) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.unauthorized,
+          'Cannot delete another owner\'s customer document.',
+        );
+      }
+      if (existingDoc['is_archived'] != true) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Only archived customers can be permanently deleted.',
+        );
+      }
+
+      await _dataSource.deleteCustomer(validId);
     } catch (e) {
       _rethrowMapped(e);
     }

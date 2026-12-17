@@ -78,6 +78,15 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
+
+  @override
+  Future<void> deleteCustomer(String customerId) async {
+    _throwIfConfigured();
+    deletedIds.add(customerId);
+    storage.remove(customerId);
+  }
+
+  final List<String> deletedIds = <String>[];
 }
 
 void main() {
@@ -420,6 +429,88 @@ void main() {
 
       await expectLater(
         service.restoreCustomer('cust-1'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.unauthenticated,
+          ),
+        ),
+      );
+    });
+
+    test('deleteCustomer menghapus permanen pelanggan terarsip milik pemilik',
+        () async {
+      fakeDataSource.storage['cust-arch'] = <String, dynamic>{
+        'id': 'cust-arch',
+        'user_id': 'owner-1',
+        'name': 'Pelanggan Arsip',
+        'phone': '08999',
+        'is_archived': true,
+      };
+
+      await service.deleteCustomer('cust-arch');
+
+      expect(fakeDataSource.deletedIds, <String>['cust-arch']);
+      expect(fakeDataSource.storage.containsKey('cust-arch'), isFalse);
+    });
+
+    test('deleteCustomer menolak pelanggan yang tidak ditemukan', () async {
+      await expectLater(
+        service.deleteCustomer('tidak-ada'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.notFound,
+          ),
+        ),
+      );
+    });
+
+    test('deleteCustomer menolak pelanggan milik pemilik lain', () async {
+      fakeDataSource.storage['cust-other'] = <String, dynamic>{
+        'id': 'cust-other',
+        'user_id': 'owner-2',
+        'name': 'Orang Lain',
+        'phone': null,
+        'is_archived': true,
+      };
+
+      await expectLater(
+        service.deleteCustomer('cust-other'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.unauthorized,
+          ),
+        ),
+      );
+    });
+
+    test('deleteCustomer menolak pelanggan yang masih aktif', () async {
+      await service.createCustomer(name: 'Aktif');
+
+      await expectLater(
+        service.deleteCustomer('cust-1'),
+        throwsA(
+          isA<FirestoreServiceException>().having(
+            (e) => e.code,
+            'code',
+            FirestoreErrorCode.invalidData,
+          ),
+        ),
+      );
+      expect(fakeDataSource.storage.containsKey('cust-1'), isTrue);
+    });
+
+    test('deleteCustomer menolak ketika tidak ada pemilik yang login',
+        () async {
+      currentUid = null;
+
+      await expectLater(
+        service.deleteCustomer('cust-1'),
         throwsA(
           isA<FirestoreServiceException>().having(
             (e) => e.code,

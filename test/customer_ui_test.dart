@@ -97,6 +97,12 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
+
+  @override
+  Future<void> deleteCustomer(String customerId) async {
+    await _waitAndMaybeThrow();
+    storage.remove(customerId);
+  }
 }
 
 void main() {
@@ -375,6 +381,113 @@ void main() {
 
       expect(find.byType(CustomerListView), findsOneWidget);
       expect(find.text('Pak Joko'), findsOneWidget);
+    });
+
+    testWidgets(
+        'hapus permanen dari halaman arsip meminta konfirmasi, batal tidak menghapus, konfirmasi menghapus permanen',
+        (tester) async {
+      fakeDataSource.storage['cust-arch'] = <String, dynamic>{
+        'id': 'cust-arch',
+        'user_id': 'owner-1',
+        'name': 'Pak Joko',
+        'phone': '08777',
+        'is_archived': true,
+      };
+
+      await tester
+          .pumpWidget(buildTestApp(initialRoute: Routes.archivedCustomers));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Hapus Permanen'), findsOneWidget);
+
+      // Batalkan konfirmasi hapus permanen.
+      await tester.tap(find.byTooltip('Hapus Permanen'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Hapus Permanen'), findsNWidgets(2));
+      expect(
+        find.textContaining('tidak dapat dipulihkan lagi'),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Batal'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pak Joko'), findsOneWidget);
+      expect(fakeDataSource.storage.containsKey('cust-arch'), isTrue);
+
+      // Konfirmasi hapus permanen.
+      await tester.tap(find.byTooltip('Hapus Permanen'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Hapus Permanen'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pak Joko'), findsNothing);
+      expect(find.text('Belum ada pelanggan yang diarsipkan'), findsOneWidget);
+      expect(fakeDataSource.storage.containsKey('cust-arch'), isFalse);
+    });
+
+    testWidgets(
+        'hapus permanen gagal tetap menampilkan pelanggan dan pesan error',
+        (tester) async {
+      fakeDataSource.storage['cust-arch'] = <String, dynamic>{
+        'id': 'cust-arch',
+        'user_id': 'owner-1',
+        'name': 'Pak Joko',
+        'phone': '08777',
+        'is_archived': true,
+      };
+
+      await tester
+          .pumpWidget(buildTestApp(initialRoute: Routes.archivedCustomers));
+      await tester.pumpAndSettle();
+
+      fakeDataSource.nextError = FirebaseException(
+        plugin: 'cloud_firestore',
+        code: 'permission-denied',
+        message: 'Denied',
+      );
+
+      await tester.tap(find.byTooltip('Hapus Permanen'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.widgetWithText(FilledButton, 'Hapus Permanen'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Pak Joko'), findsOneWidget);
+      expect(find.text('Akses ke data pelanggan ditolak.'), findsOneWidget);
+      expect(fakeDataSource.storage.containsKey('cust-arch'), isTrue);
+
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('daftar pelanggan aktif tidak menampilkan aksi Hapus Permanen',
+        (tester) async {
+      fakeDataSource.storage['cust-1'] = <String, dynamic>{
+        'id': 'cust-1',
+        'user_id': 'owner-1',
+        'name': 'Budi',
+        'phone': '08111',
+        'is_archived': false,
+      };
+
+      await tester.pumpWidget(buildTestApp(initialRoute: Routes.customers));
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Arsipkan'), findsOneWidget);
+      expect(find.byTooltip('Hapus Permanen'), findsNothing);
     });
   });
 }

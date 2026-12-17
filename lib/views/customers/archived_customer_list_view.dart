@@ -67,6 +67,54 @@ class _ArchivedCustomerListViewState extends State<ArchivedCustomerListView> {
     }
   }
 
+  Future<void> _confirmDelete(CustomerModel customer) async {
+    if (_controller.isSaving.value) return;
+
+    final scheme = Theme.of(context).colorScheme;
+    final confirmed = await Get.dialog<bool>(
+      AlertDialog(
+        title: const Text('Hapus Permanen'),
+        content: Text(
+          'Pelanggan "${customer.name}" akan dihapus permanen dan tidak '
+          'dapat dipulihkan lagi.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Get.back(result: false),
+            child: const Text('Batal'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: scheme.error,
+              foregroundColor: scheme.onError,
+            ),
+            onPressed: () => Get.back(result: true),
+            child: const Text('Hapus Permanen'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    final success = await _controller.deleteCustomer(customer.id);
+    if (!mounted) return;
+
+    if (success) {
+      Get.snackbar(
+        'Berhasil',
+        'Pelanggan berhasil dihapus permanen.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    } else {
+      Get.snackbar(
+        'Gagal',
+        _controller.errorMessage.value ?? 'Gagal menghapus pelanggan.',
+        snackPosition: SnackPosition.BOTTOM,
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -141,8 +189,8 @@ class _ArchivedCustomerListViewState extends State<ArchivedCustomerListView> {
                   : '?';
               final phoneText =
                   (customer.phone != null && customer.phone!.trim().isNotEmpty)
-                      ? customer.phone!
-                      : 'Tidak ada nomor telepon';
+                  ? customer.phone!
+                  : 'Tidak ada nomor telepon';
 
               return Card(
                 margin: const EdgeInsets.only(bottom: 8),
@@ -156,11 +204,27 @@ class _ArchivedCustomerListViewState extends State<ArchivedCustomerListView> {
                   ),
                   title: Text(customer.name),
                   subtitle: Text(phoneText),
-                  trailing: TextButton.icon(
-                    onPressed:
-                        isSaving ? null : () => _confirmRestore(customer),
-                    icon: const Icon(Icons.restore),
-                    label: const Text('Pulihkan'),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextButton.icon(
+                        onPressed: isSaving
+                            ? null
+                            : () => _confirmRestore(customer),
+                        icon: const Icon(Icons.restore),
+                        label: const Text('Pulihkan'),
+                      ),
+                      IconButton(
+                        tooltip: 'Hapus Permanen',
+                        icon: Icon(
+                          Icons.delete_forever_outlined,
+                          color: isSaving ? null : scheme.error,
+                        ),
+                        onPressed: isSaving
+                            ? null
+                            : () => _confirmDelete(customer),
+                      ),
+                    ],
                   ),
                 ),
               );

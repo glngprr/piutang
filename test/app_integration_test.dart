@@ -154,6 +154,12 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
+
+  @override
+  Future<void> deleteCustomer(String customerId) async {
+    _maybeThrow();
+    storage.remove(customerId);
+  }
 }
 
 void main() {

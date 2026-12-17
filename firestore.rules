@@ -48,8 +48,10 @@ service cloud.firestore {
           )
         );
 
-      // Penghapusan permanen dilarang; gunakan arsip (is_archived = true).
-      allow delete: if false;
+      // Pemilik hanya dapat menghapus permanen pelanggan yang sudah diarsipkan.
+      allow delete: if isSignedIn()
+        && resource.data.user_id == request.auth.uid
+        && resource.data.is_archived == true;
     }
   }
 }

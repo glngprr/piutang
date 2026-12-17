@@ -91,6 +91,12 @@ class _FakeCustomerDataSource implements CustomerDataSource {
     if (existing == null) return;
     storage[customerId] = <String, dynamic>{...existing, 'is_archived': false};
   }
+
+  @override
+  Future<void> deleteCustomer(String customerId) async {
+    await _waitAndMaybeThrow();
+    storage.remove(customerId);
+  }
 }
 
 void main() {
@@ -284,6 +290,39 @@ void main() {
     test('restoreCustomer menangani error service dan mereset isSaving',
         () async {
       final success = await controller.restoreCustomer('tidak-ada');
+
+      expect(success, isFalse);
+      expect(controller.isSaving.value, isFalse);
+      expect(controller.errorMessage.value, 'Data pelanggan tidak ditemukan.');
+    });
+
+    test(
+        'deleteCustomer menghapus pelanggan terarsip tanpa mengubah daftar aktif',
+        () async {
+      await controller.addCustomer(name: 'Aktif');
+      fakeDataSource.storage['cust-arch'] = <String, dynamic>{
+        'id': 'cust-arch',
+        'user_id': 'owner-1',
+        'name': 'Arsip',
+        'phone': null,
+        'is_archived': true,
+      };
+      await controller.fetchArchivedCustomers();
+      expect(controller.archivedCustomers.length, 1);
+
+      final success = await controller.deleteCustomer('cust-arch');
+
+      expect(success, isTrue);
+      expect(controller.isSaving.value, isFalse);
+      expect(controller.errorMessage.value, isNull);
+      expect(controller.archivedCustomers, isEmpty);
+      expect(controller.customers.length, 1);
+      expect(fakeDataSource.storage.containsKey('cust-arch'), isFalse);
+    });
+
+    test('deleteCustomer menangani error service dan mereset isSaving',
+        () async {
+      final success = await controller.deleteCustomer('tidak-ada');
 
       expect(success, isFalse);
       expect(controller.isSaving.value, isFalse);
