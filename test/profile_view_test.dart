@@ -181,8 +181,11 @@ void main() {
       authController.isLoading.value = true;
       await tester.pump();
 
-      final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Keluar'),
+      final button = tester.widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text('Keluar'),
+          matching: find.byWidgetPredicate((w) => w is FilledButton),
+        ),
       );
       expect(button.onPressed, isNull);
     });

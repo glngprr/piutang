@@ -4,6 +4,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:piutang/models/customer_model.dart';
 import 'package:piutang/models/debt_model.dart';
+import 'package:piutang/models/payment_model.dart';
 
 /// Kode error terstruktur untuk operasi [FirestoreService].
 enum FirestoreErrorCode {
@@ -265,27 +266,122 @@ class _FirebaseDebtDataSource implements DebtDataSource {
   }
 }
 
-/// Layanan akses data pelanggan & transaksi utang di Cloud Firestore dengan
-/// isolasi per pemilik (`user_id`) dan kebijakan arsip (soft delete).
+/// Abstraksi akses dokumen pembayaran agar [FirestoreService] dapat diuji
+/// tanpa ketergantungan koneksi Firebase secara langsung.
+abstract class PaymentDataSource {
+  Future<void> createPaymentAndUpdateDebt({
+    required String paymentId,
+    required Map<String, dynamic> paymentData,
+    required String debtId,
+    required int newPaidAmount,
+  });
+
+  Future<List<Map<String, dynamic>>> getPaymentsByDebt(
+    String userId,
+    String debtId,
+  );
+
+  Future<List<Map<String, dynamic>>> getAllPayments(String userId);
+
+  Future<Map<String, dynamic>?> getPaymentById(String paymentId);
+}
+
+class _FirebasePaymentDataSource implements PaymentDataSource {
+  _FirebasePaymentDataSource(this._firestoreProvider);
+
+  final FirebaseFirestore Function() _firestoreProvider;
+
+  CollectionReference<Map<String, dynamic>> get _paymentsCollection =>
+      _firestoreProvider().collection(FirestoreService.paymentsCollection);
+
+  CollectionReference<Map<String, dynamic>> get _debtsCollection =>
+      _firestoreProvider().collection(FirestoreService.debtsCollection);
+
+  @override
+  Future<void> createPaymentAndUpdateDebt({
+    required String paymentId,
+    required Map<String, dynamic> paymentData,
+    required String debtId,
+    required int newPaidAmount,
+  }) async {
+    final batch = _firestoreProvider().batch();
+    batch.set(_paymentsCollection.doc(paymentId), paymentData);
+    batch.update(_debtsCollection.doc(debtId), <String, dynamic>{
+      'paid_amount': newPaidAmount,
+    });
+    await batch.commit();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getPaymentsByDebt(
+    String userId,
+    String debtId,
+  ) async {
+    final snapshot = await _paymentsCollection
+        .where('user_id', isEqualTo: userId)
+        .where('debt_id', isEqualTo: debtId)
+        .get();
+
+    return snapshot.docs.map((doc) {
+      final data = Map<String, dynamic>.from(doc.data());
+      data['id'] ??= doc.id;
+      return data;
+    }).toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getAllPayments(String userId) async {
+    final snapshot = await _paymentsCollection
+        .where('user_id', isEqualTo: userId)
+        .get();
+
+    return snapshot.docs.map((doc) {
+      final data = Map<String, dynamic>.from(doc.data());
+      data['id'] ??= doc.id;
+      return data;
+    }).toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getPaymentById(String paymentId) async {
+    final doc = await _paymentsCollection.doc(paymentId).get();
+    if (!doc.exists) return null;
+
+    final raw = doc.data();
+    if (raw == null) return null;
+
+    final data = Map<String, dynamic>.from(raw);
+    data['id'] ??= doc.id;
+    return data;
+  }
+}
+
+/// Layanan akses data pelanggan, transaksi utang, dan pembayaran di Cloud Firestore
+/// dengan isolasi per pemilik (`user_id`) dan kebijakan arsip (soft delete).
 class FirestoreService {
   FirestoreService({
     CustomerDataSource? dataSource,
     DebtDataSource? debtDataSource,
+    PaymentDataSource? paymentDataSource,
     String? Function()? currentUidProvider,
     String Function()? idGenerator,
   })  : _dataSource = dataSource ??
             _FirebaseCustomerDataSource(() => FirebaseFirestore.instance),
         _debtDataSource = debtDataSource ??
             _FirebaseDebtDataSource(() => FirebaseFirestore.instance),
+        _paymentDataSource = paymentDataSource ??
+            _FirebasePaymentDataSource(() => FirebaseFirestore.instance),
         _currentUidProvider = currentUidProvider ??
             (() => FirebaseAuth.instance.currentUser?.uid),
         _idGenerator = idGenerator ?? generateClientId;
 
   static const String customersCollection = 'customers';
   static const String debtsCollection = 'debts';
+  static const String paymentsCollection = 'payments';
 
   final CustomerDataSource _dataSource;
   final DebtDataSource _debtDataSource;
+  final PaymentDataSource _paymentDataSource;
   final String? Function() _currentUidProvider;
   final String Function() _idGenerator;
 
@@ -880,6 +976,140 @@ class FirestoreService {
         );
       }
       await _debtDataSource.deleteDebt(model.id);
+    } catch (e) {
+      _rethrowMapped(e);
+    }
+  }
+
+  // --- OPERASI FIRESTORE PEMBAYARAN (PAYMENTS) ---
+
+  /// Mencatat pembayaran cicilan atau pelunasan secara atomik di Firestore:
+  /// membuat dokumen pada koleksi `payments` sekaligus memperbarui `paid_amount`
+  /// pada dokumen utang terkait (BR-06, BR-07, BR-08, BR-09).
+  Future<PaymentModel> recordPayment({
+    required String debtId,
+    required int amount,
+    required DateTime paymentDate,
+    String? paymentId,
+    int? targetPaidAmount,
+  }) async {
+    try {
+      final uid = _requireAuthenticatedUid();
+      final validDebtId = _requireNonEmpty(debtId, 'debtId');
+      final validAmount = _requirePositiveAmount(amount, 'amount');
+
+      final targetId = (paymentId != null && paymentId.trim().isNotEmpty)
+          ? paymentId.trim()
+          : _idGenerator();
+
+      // Idempoten saat retry sinkronisasi: jika dokumen pembayaran sudah ada,
+      // pastikan tidak membuat duplikasi atau menambah paid_amount dua kali.
+      if (paymentId != null && paymentId.trim().isNotEmpty) {
+        final existingPayment = await _paymentDataSource.getPaymentById(targetId);
+        if (existingPayment != null) {
+          if (existingPayment['user_id'] != uid) {
+            throw const FirestoreServiceException(
+              FirestoreErrorCode.unauthorized,
+              'Payment document does not belong to the authenticated owner.',
+            );
+          }
+          return PaymentModel.fromMap(existingPayment);
+        }
+      }
+
+      final debtDoc = await _requireOwnedDebtDoc(uid, validDebtId);
+      final debt = DebtModel.fromMap(debtDoc);
+
+      final int nextPaidAmount;
+      if (targetPaidAmount != null) {
+        if (targetPaidAmount < 0 || targetPaidAmount > debt.totalAmount) {
+          throw const FirestoreServiceException(
+            FirestoreErrorCode.invalidData,
+            'Nominal pembayaran melebihi sisa utang.',
+          );
+        }
+        nextPaidAmount = targetPaidAmount;
+      } else {
+        if (debt.isPaidOff) {
+          throw const FirestoreServiceException(
+            FirestoreErrorCode.invalidData,
+            'Transaksi sudah lunas dan tidak dapat menerima pembayaran tambahan.',
+          );
+        }
+        if (validAmount > debt.remainingAmount) {
+          throw const FirestoreServiceException(
+            FirestoreErrorCode.invalidData,
+            'Nominal pembayaran tidak boleh melebihi sisa utang.',
+          );
+        }
+        nextPaidAmount = debt.paidAmount + validAmount;
+      }
+
+      final payment = PaymentModel(
+        id: targetId,
+        userId: uid,
+        debtId: debt.id,
+        amount: validAmount,
+        paymentDate: paymentDate,
+        syncStatus: SyncStatus.synced,
+      );
+
+      await _paymentDataSource.createPaymentAndUpdateDebt(
+        paymentId: targetId,
+        paymentData: payment.toFirestoreMap(),
+        debtId: debt.id,
+        newPaidAmount: nextPaidAmount,
+      );
+
+      return payment;
+    } catch (e) {
+      _rethrowMapped(e);
+    }
+  }
+
+  /// Mengambil riwayat pembayaran untuk satu transaksi utang milik pemilik
+  /// yang sedang login, diurutkan dari tanggal terbaru.
+  Future<List<PaymentModel>> getPaymentsByDebt(String debtId) async {
+    try {
+      final uid = _requireAuthenticatedUid();
+      final validDebtId = _requireNonEmpty(debtId, 'debtId');
+      final docs = await _paymentDataSource.getPaymentsByDebt(uid, validDebtId);
+
+      final payments = <PaymentModel>[];
+      for (final doc in docs) {
+        if (doc['user_id'] != uid) {
+          throw const FirestoreServiceException(
+            FirestoreErrorCode.unauthorized,
+            'Payment document does not belong to the authenticated owner.',
+          );
+        }
+        payments.add(PaymentModel.fromMap(doc));
+      }
+      payments.sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
+      return payments;
+    } catch (e) {
+      _rethrowMapped(e);
+    }
+  }
+
+  /// Mengambil seluruh riwayat pembayaran milik pemilik yang sedang login.
+  Future<List<PaymentModel>> getAllPayments() async {
+    try {
+      final uid = _requireAuthenticatedUid();
+      final docs = await _paymentDataSource.getAllPayments(uid);
+
+      final payments = <PaymentModel>[];
+      for (final doc in docs) {
+        if (doc['user_id'] != uid) {
+          throw const FirestoreServiceException(
+            FirestoreErrorCode.unauthorized,
+            'Payment document does not belong to the authenticated owner.',
+          );
+        }
+        payments.add(PaymentModel.fromMap(doc));
+      }
+      payments.sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
+      return payments;
     } catch (e) {
       _rethrowMapped(e);
     }

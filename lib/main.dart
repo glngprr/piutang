@@ -6,10 +6,16 @@ import 'package:piutang/app/routes/app_pages.dart';
 import 'package:piutang/app/routes/app_routes.dart';
 import 'package:piutang/firebase_options.dart';
 import 'package:piutang/services/auth_service.dart';
+import 'package:piutang/services/notification_service.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+
+  // Inisialisasi layanan notifikasi pengingat jatuh tempo sejak startup.
+  final notificationService =
+      Get.put<NotificationService>(NotificationService(), permanent: true);
+  await notificationService.initialize();
 
   // Pulihkan status login sebelum aplikasi digambar.
   final hasSession = await AuthService().hasActiveSession();

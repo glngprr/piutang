@@ -26,6 +26,15 @@ rules_version = '2';
 //   - due_date: string (required, ISO-8601 date string, size 1..64)
 //   - is_archived: bool (required; false on create)
 //
+// Collection: payments
+// Document ID: {paymentId} (client-generated UUID v4)
+// Fields:
+//   - id: string (required, immutable, == paymentId, size <= 128)
+//   - user_id: string (required, immutable, == request.auth.uid, size 1..128)
+//   - debt_id: string (required, non-empty after trim, size <= 128)
+//   - amount: int (required, > 0)
+//   - payment_date: string (required, ISO-8601 date string, size 1..64)
+//
 // ===============================================================
 
 service cloud.firestore {
@@ -94,6 +103,37 @@ service cloud.firestore {
         && data.due_date.size() > 0
         && data.due_date.size() <= 64
         && data.is_archived is bool;
+    }
+
+    function isValidPaymentPayload(data, paymentId) {
+      return data.keys().hasAll([
+          'id',
+          'user_id',
+          'debt_id',
+          'amount',
+          'payment_date'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'user_id',
+          'debt_id',
+          'amount',
+          'payment_date'
+        ])
+        && data.id is string
+        && data.id == paymentId
+        && data.id.size() <= 128
+        && data.user_id is string
+        && data.user_id.size() > 0
+        && data.user_id.size() <= 128
+        && data.debt_id is string
+        && data.debt_id.trim().size() > 0
+        && data.debt_id.size() <= 128
+        && data.amount is int
+        && data.amount > 0
+        && data.payment_date is string
+        && data.payment_date.size() > 0
+        && data.payment_date.size() <= 64;
     }
 
     match /customers/{customerId} {
@@ -166,6 +206,24 @@ service cloud.firestore {
         && resource.data.user_id == request.auth.uid
         && resource.data.is_archived == true
         && resource.data.paid_amount == 0;
+    }
+
+    match /payments/{paymentId} {
+      // Pemilik hanya dapat membaca riwayat pembayaran miliknya sendiri (BR-11).
+      allow read: if isSignedIn()
+        && resource.data.user_id == request.auth.uid;
+
+      // Pemilik hanya dapat mencatat pembayaran baru untuk utang miliknya sendiri
+      // dengan nominal > 0 (BR-06, BR-09, BR-11).
+      allow create: if isSignedIn()
+        && request.resource.data.user_id == request.auth.uid
+        && isValidPaymentPayload(request.resource.data, paymentId)
+        && exists(/databases/$(database)/documents/debts/$(request.resource.data.debt_id))
+        && get(/databases/$(database)/documents/debts/$(request.resource.data.debt_id)).data.user_id == request.auth.uid;
+
+      // Riwayat pembayaran bersifat permanen (immutable) agar catatan keuangan
+      // tetap terjaga (BR-09, BR-12).
+      allow update, delete: if false;
     }
   }
 }
