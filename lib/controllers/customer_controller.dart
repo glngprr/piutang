@@ -8,8 +8,8 @@ import 'package:piutang/services/firestore_service.dart';
 class CustomerController extends GetxController {
   CustomerController(
     this._firestoreService, {
-    this._repository,
-  });
+    CustomerRepository? repository,
+  }) : _repository = repository;
 
   final FirestoreService _firestoreService;
   final CustomerRepository? _repository;

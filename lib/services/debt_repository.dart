@@ -9,9 +9,10 @@ class DebtRepository {
   DebtRepository({
     required DatabaseService databaseService,
     required FirestoreService firestoreService,
-    this._customerRepository,
+    CustomerRepository? customerRepository,
   })  : _db = databaseService,
-        _firestore = firestoreService;
+        _firestore = firestoreService,
+        _customerRepository = customerRepository;
 
   final DatabaseService _db;
   final FirestoreService _firestore;

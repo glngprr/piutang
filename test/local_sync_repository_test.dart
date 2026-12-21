@@ -11,6 +11,8 @@ class _InMemoryLocalDatabaseDataSource implements LocalDatabaseDataSource {
       <String, Map<String, dynamic>>{};
   final Map<String, Map<String, dynamic>> debts =
       <String, Map<String, dynamic>>{};
+  final Map<String, Map<String, dynamic>> payments =
+      <String, Map<String, dynamic>>{};
 
   @override
   Future<void> upsertCustomer(Map<String, dynamic> row) async {
@@ -204,6 +206,93 @@ class _InMemoryLocalDatabaseDataSource implements LocalDatabaseDataSource {
       final id = row['id'] as String;
       if (!pendingIds.contains(id)) {
         debts[id] = Map<String, dynamic>.from(row);
+      }
+    }
+  }
+
+  @override
+  Future<void> upsertPayment(Map<String, dynamic> row) async {
+    payments[row['id'] as String] = Map<String, dynamic>.from(row);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getPaymentsByDebt(
+    String userId,
+    String debtId,
+  ) async {
+    return payments.values
+        .where((r) => r['user_id'] == userId && r['debt_id'] == debtId)
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getAllPayments(String userId) async {
+    return payments.values
+        .where((r) => r['user_id'] == userId)
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getPaymentById(String paymentId) async {
+    final row = payments[paymentId];
+    return row == null ? null : Map<String, dynamic>.from(row);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getPendingPayments(String userId) async {
+    return payments.values
+        .where(
+          (r) =>
+              r['user_id'] == userId &&
+              r['sync_status'] != SyncStatus.synced,
+        )
+        .map((r) => Map<String, dynamic>.from(r))
+        .toList();
+  }
+
+  @override
+  Future<void> updatePaymentSyncStatus(
+    String paymentId,
+    String syncStatus,
+  ) async {
+    final existing = payments[paymentId];
+    if (existing != null) {
+      existing['sync_status'] = syncStatus;
+    }
+  }
+
+  @override
+  Future<void> deletePaymentRow(String paymentId) async {
+    payments.remove(paymentId);
+  }
+
+  @override
+  Future<void> replaceSyncedPaymentsByDebt(
+    String userId,
+    String debtId,
+    List<Map<String, dynamic>> remoteRows,
+  ) async {
+    final pendingIds = payments.values
+        .where(
+          (r) =>
+              r['user_id'] == userId &&
+              r['debt_id'] == debtId &&
+              r['sync_status'] != SyncStatus.synced,
+        )
+        .map((r) => r['id'] as String)
+        .toSet();
+    payments.removeWhere(
+      (_, r) =>
+          r['user_id'] == userId &&
+          r['debt_id'] == debtId &&
+          r['sync_status'] == SyncStatus.synced,
+    );
+    for (final row in remoteRows) {
+      final id = row['id'] as String;
+      if (!pendingIds.contains(id)) {
+        payments[id] = Map<String, dynamic>.from(row);
       }
     }
   }

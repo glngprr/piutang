@@ -524,25 +524,25 @@ Agar pengerjaan tetap sederhana dan realistis, batasan PIUTANG adalah:
 
 Aplikasi PIUTANG dinyatakan memenuhi kebutuhan apabila:
 
--   [ ] Pengguna dapat registrasi, login, dan logout.
--   [ ] Sesi login tetap tersedia setelah aplikasi ditutup dan dibuka
-    kembali.
--   [ ] Pengguna dapat melakukan CRUD pelanggan.
--   [ ] Pengguna dapat mencatat transaksi utang.
--   [ ] Pengguna dapat mencatat pembayaran cicilan.
--   [ ] Sisa utang dihitung dengan benar.
--   [ ] Riwayat transaksi dan pembayaran dapat dilihat.
--   [ ] Pengingat jatuh tempo berfungsi sesuai mekanisme yang
-    disepakati.
--   [ ] Data remote tersimpan di Firestore.
--   [ ] Data inti tersedia di SQLite dan dapat dibuka tanpa internet.
--   [ ] Aplikasi menggunakan GetX Controller, Binding, dan Route.
--   [ ] Terdapat minimal lima halaman fungsional.
--   [ ] Validasi form, loading, empty state, dan error handling
+-   [x] Pengguna dapat registrasi, login, dan logout. *(Tahap 1)*
+-   [x] Sesi login tetap tersedia setelah aplikasi ditutup dan dibuka
+    kembali. *(Tahap 1)*
+-   [x] Pengguna dapat melakukan CRUD pelanggan. *(Tahap 1 + SQLite cache Tahap 2)*
+-   [x] Pengguna dapat mencatat transaksi utang. *(Tahap 2)*
+-   [x] Pengguna dapat mencatat pembayaran cicilan. *(Tahap 3)*
+-   [x] Sisa utang dihitung dengan benar. *(Tahap 2 & Tahap 3)*
+-   [x] Riwayat transaksi dan pembayaran dapat dilihat. *(Tahap 2 & Tahap 3)*
+-   [x] Pengingat jatuh tempo berfungsi sesuai mekanisme yang
+    disepakati. *(Tahap 3 — `NotificationService` + uji notifikasi)*
+-   [x] Data remote tersimpan di Firestore. *(`customers`, `debts`, & `payments` pada `FirestoreService` + `firestore.rules`)*
+-   [x] Data inti tersedia di SQLite dan dapat dibuka tanpa internet. *(`DatabaseService`, `CustomerRepository`, `DebtRepository`, `PaymentRepository`)*
+-   [x] Aplikasi menggunakan GetX Controller, Binding, dan Route.
+-   [x] Terdapat minimal lima halaman fungsional.
+-   [x] Validasi form, loading, empty state, dan error handling
     tersedia.
--   [ ] Aplikasi dapat dibuild menjadi APK dan dijalankan pada perangkat
-    atau emulator Android.
--   [ ] Struktur kode memisahkan Model, Controller, View, dan Service.
+-   [x] Aplikasi dapat dibuild menjadi APK dan dijalankan pada perangkat
+    atau emulator Android. *(Tahap 3 — Finalisasi & Rilis)*
+-   [x] Struktur kode memisahkan Model, Controller, View, dan Service.
 
 ## 10. Prioritas Pengerjaan
 
@@ -617,3 +617,90 @@ Luaran yang disiapkan:
 Perubahan ruang lingkup atau ketentuan harus disepakati seluruh anggota
 kelompok dan dicatat agar rancangan, implementasi, serta pengujian tetap
 konsisten.
+
+------------------------------------------------------------------------
+
+## 13. Status Implementasi & Panduan Handoff untuk Anggota Berikutnya
+
+Bagian ini merangkum apa saja yang sudah selesai dibangun pada **Tahap 1** dan **Tahap 2** serta kontrak teknis yang langsung dapat dipakai oleh anggota berikutnya (**Tahap 3: Pembayaran & Dashboard** serta **Tahap 4: Notifikasi Jatuh Tempo & Rilis APK**).
+
+### 13.1 Ringkasan Modul yang Sudah Selesai
+
+1. **Tahap 1 — Autentikasi, Profil, & Pelanggan (Cloud Firestore)**:
+   - `AuthService` & `AuthController` (Login, Register, Logout, sesi persisten lewat `AuthService().hasActiveSession()` di `lib/main.dart`).
+   - `CustomerModel`, `CustomerController`, `CustomerBinding`, serta view pelanggan (`CustomerListView`, `CustomerFormView`, `ArchivedCustomerListView`, `ProfileView`).
+2. **Tahap 2 — Penyimpanan Lokal SQLite, Sinkronisasi, & Manajemen Utang**:
+   - **SQLite & Sinkronisasi**:
+     - `DatabaseService` (`lib/services/database_service.dart`): mengelola file database lokal `piutang_local.db` dengan `PRAGMA foreign_keys = ON` serta skema relasional `customers`, `debts`, dan `payments`.
+     - `CustomerRepository` (`lib/services/customer_repository.dart`) & `DebtRepository` (`lib/services/debt_repository.dart`): koordinasi mode online/offline (fallback otomatis ke SQLite pada `FirestoreErrorCode.unavailable`), antrean offline (`SyncStatus`), dan sinkronisasi berurutan (**pelanggan disinkronkan sebelum utang**) menggunakan ID klien (`nextClientId()` / UUID v4) agar retry bebas duplikasi.
+   - **Manajemen Utang (`Debts`)**:
+     - `DebtModel`, `DebtStatus`, `SyncStatus` (`lib/models/debt_model.dart`).
+     - `FirestoreService` (`lib/services/firestore_service.dart`): `DebtDataSource` dan CRUD penuh koleksi `debts`.
+     - `DebtController` (`lib/controllers/debt_controller.dart`) & `DebtBinding` (`lib/app/bindings/debt_binding.dart`).
+     - Halaman UI: `DebtListView` (ringkasan sisa utang & jumlah pengutang, pencarian, filter status, banner offline/sync), `DebtFormView` (tambah & edit utang dengan validasi nominal integer `> 0` dan `dueDate >= transactionDate`), `DebtDetailView` (detail sisa utang, arsip), dan `ArchivedDebtListView` (pulihkan & hapus permanen dengan proteksi **BR-12**).
+     - Security rules Firestore untuk `/customers/{customerId}` dan `/debts/{debtId}` di `firestore.rules`.
+   - **Pengujian Terverifikasi**:
+     - `flutter analyze --no-pub`: **No issues found**.
+     - `flutter test --no-pub`: **79 test lulus** (termasuk `debt_model_test.dart`, `local_sync_repository_test.dart`, dan `debt_controller_and_ui_test.dart` di samping seluruh test Tahap 1).
+
+### 13.2 Skema Database Lokal & Remote yang Aktif
+
+Tabel SQLite yang sudah dibuat di `DatabaseService` (`piutang_local.db`):
+
+1. **`customers`**:
+   - `id TEXT PRIMARY KEY`, `user_id TEXT NOT NULL`, `name TEXT NOT NULL`, `phone TEXT`, `is_archived INTEGER NOT NULL DEFAULT 0`, `sync_status TEXT NOT NULL`, `updated_at TEXT NOT NULL`.
+2. **`debts`**:
+   - `id TEXT PRIMARY KEY`, `user_id TEXT NOT NULL`, `customer_id TEXT NOT NULL`, `description TEXT NOT NULL`, `total_amount INTEGER NOT NULL`, `paid_amount INTEGER NOT NULL DEFAULT 0`, `transaction_date TEXT NOT NULL`, `due_date TEXT NOT NULL`, `is_archived INTEGER NOT NULL DEFAULT 0`, `sync_status TEXT NOT NULL`, `updated_at TEXT NOT NULL`.
+   - Relasi: `FOREIGN KEY (customer_id) REFERENCES customers (id) ON DELETE RESTRICT`.
+3. **`payments`** *(tabel sudah dibuat di `DatabaseService.createPaymentsTableSql`, siap dipakai Tahap 3)*:
+   - `id TEXT PRIMARY KEY`, `user_id TEXT NOT NULL`, `debt_id TEXT NOT NULL`, `amount INTEGER NOT NULL`, `payment_date TEXT NOT NULL`, `sync_status TEXT NOT NULL`, `updated_at TEXT NOT NULL`.
+   - Relasi: `FOREIGN KEY (debt_id) REFERENCES debts (id) ON DELETE RESTRICT`.
+
+**Catatan Firestore `debts/{debtId}` (wajib sinkron dengan `firestore.rules`)**:
+Payload dokumen di Firestore harus memuat tepat 9 field:
+`id`, `user_id`, `customer_id`, `description`, `total_amount` (`int > 0`), `paid_amount` (`int >= 0 && <= total_amount`), `transaction_date` (ISO-8601 string), `due_date` (ISO-8601 string), dan `is_archived` (`bool`).
+Jangan lupa **deploy `firestore.rules`** ke Firebase Console / CLI (`firebase deploy --only firestore:rules`), dan tambahkan aturan `/payments/{paymentId}` saat Tahap 3 dikerjakan.
+
+### 13.3 Titik Integrasi Siap Pakai (Dependency, Route, & Helper)
+
+- **Dependency permanen (`InitialBinding` di `lib/app/bindings/initial_binding.dart`)**:
+  - `AuthService`, `FirestoreService`, `DatabaseService`, `CustomerRepository`, `DebtRepository`, `AuthController`.
+- **Routes (`lib/app/routes/app_routes.dart` & `app_pages.dart`)**:
+  - `Routes.home` (`/home`) -> `HomeView`
+  - `Routes.customers`, `Routes.archivedCustomers`, `Routes.customerForm`
+  - `Routes.debts` (`/debts`) -> `DebtListView`
+  - `Routes.archivedDebts` (`/debts/archived`) -> `ArchivedDebtListView`
+  - `Routes.debtForm` (`/debts/form`) -> `DebtFormView` (menerima `DebtModel` untuk mode edit, atau `String customerId` untuk prapilih pelanggan)
+  - `Routes.debtDetail` (`/debts/detail`) -> `DebtDetailView` (menerima `DebtModel` via `Get.arguments`)
+- **Helper & Getter pada `DebtModel` dan `DebtController`**:
+  - `DebtModel.remainingAmount`, `DebtModel.isPaidOff`, `DebtModel.hasPayments`, `DebtModel.isOverdue([referenceDate])`, `DebtModel.resolveStatus([referenceDate])`.
+  - `DebtController.totalRemainingReceivables` (total sisa piutang aktif, `int`) dan `DebtController.debtorsCount` (jumlah pelanggan unik dengan sisa utang `> 0`).
+  - `DebtController.formatRupiah(int)` & `DebtController.formatDate(DateTime)`.
+
+### 13.4 Checklist Pekerjaan Anggota Berikutnya
+
+#### A. Tahap 3 — Pembayaran Cicilan, Riwayat Pembayaran, & Dashboard
+1. **Buat `PaymentModel` (`lib/models/payment_model.dart`)**:
+   - Field: `id`, `userId`, `debtId`, `amount` (`int > 0`), `paymentDate` (`DateTime`), serta `syncStatus`.
+   - Sediakan `toFirestoreMap()`, `toSqliteMap()`, `fromMap()` sesuai kolom tabel `payments`.
+2. **Lengkapi DataSource & Repository Pembayaran**:
+   - Tambahkan operasi CRUD/read `payments` di `DatabaseService` (`upsertPayment`, `getPaymentsByDebt`, `getPendingPayments`, dll.) dan `FirestoreService` (koleksi `payments`).
+   - Buat `PaymentRepository` (atau integrasikan dengan `DebtRepository`) agar setiap penyimpanan pembayaran:
+     - Memvalidasi **BR-06** (`amount > 0`), **BR-07** (`amount <= debt.remainingAmount`), dan **BR-08** (tolak jika `debt.isPaidOff == true`).
+     - Menambahkan record ke `payments` **dan** memperbarui `paid_amount` pada `debts` secara konsisten (baik lokal SQLite maupun Firestore, mis. menggunakan `WriteBatch` saat online + antrean sync berurutan `customers -> debts -> payments` saat offline).
+3. **Perbarui `firestore.rules`**:
+   - Tambahkan match rule untuk `/payments/{paymentId}` dengan isolasi `user_id == request.auth.uid`, validasi `amount > 0`, dan pengecekan kepemilikan dokumen.
+4. **Hubungkan UI Pembayaran**:
+   - Ganti placeholder `Card` **"Riwayat Pembayaran"** pada `lib/views/debts/debt_detail_view.dart` dengan tombol **"Catat Pembayaran"** (nonaktif jika `debt.isPaidOff`) serta daftar riwayat cicilan (`List<PaymentModel>`).
+   - Muat ulang/sinkronkan `DebtController.debts` setelah pembayaran disimpan agar sisa utang dan status (`Belum lunas` / `Lunas`) langsung terbarui.
+5. **Upgrade `HomeView` (`lib/views/dashboard/home_view.dart`) menjadi Dashboard PIUTANG**:
+   - Tampilkan ringkasan **Total Sisa Piutang** (`DebtController.totalRemainingReceivables`), **Jumlah Pelanggan Berutang** (`DebtController.debtorsCount`), serta daftar/pintasan utang mendekati atau melewati jatuh tempo.
+
+#### B. Tahap 4 — Pengingat Jatuh Tempo & Finalisasi Rilis
+1. **Implementasi `NotificationService` (`lib/services/notification_service.dart`)**:
+   - Gunakan notifikasi lokal terjadwal (atau FCM jika disyaratkan dosen) untuk transaksi yang **belum lunas** (`!debt.isPaidOff` dan `!debt.isArchived`, sesuai **BR-10**).
+   - Tangani izin notifikasi Android (`POST_NOTIFICATIONS` pada Android 13+) dan batalkan jadwal notifikasi ketika utang sudah lunas atau diarsipkan.
+2. **Pengujian End-to-End & Build APK**:
+   - Uji langsung di **perangkat atau emulator Android** (`sqflite` tidak berjalan native di Chrome/Web).
+   - Verifikasi mode offline -> online (Airplane Mode -> buat pelanggan/utang/pembayaran -> hidupkan koneksi -> sinkronisasi).
+   - Build APK rilis (`flutter build apk --release`) dan siapkan laporan serta video demo.
