@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:piutang/controllers/auth_controller.dart';
+import 'package:piutang/views/widgets/piutang_bottom_nav.dart';
 
 class ProfileView extends GetView<AuthController> {
   const ProfileView({super.key});
@@ -34,6 +35,7 @@ class ProfileView extends GetView<AuthController> {
 
     return Scaffold(
       appBar: AppBar(title: const Text('Profil')),
+      bottomNavigationBar: const PiutangBottomNav(currentIndex: 3),
       body: Padding(
         padding: const EdgeInsets.all(24),
         child: Column(

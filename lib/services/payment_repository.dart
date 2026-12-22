@@ -87,8 +87,15 @@ class PaymentRepository {
     final uid = _requireUid();
 
     // Ambil snapshot lokal terbaru bila ada agar perhitungan selalu akurat.
-    final latestLocalDebt = await _db.getDebtById(debt.id) ?? debt;
+    final existingLocalDebt = await _db.getDebtById(debt.id);
+    final latestLocalDebt = existingLocalDebt ?? debt;
 
+    if (latestLocalDebt.isArchived) {
+      throw const FirestoreServiceException(
+        FirestoreErrorCode.invalidData,
+        'Transaksi utang yang diarsipkan tidak dapat menerima pembayaran.',
+      );
+    }
     if (latestLocalDebt.isPaidOff) {
       throw const FirestoreServiceException(
         FirestoreErrorCode.invalidData,
@@ -130,10 +137,8 @@ class PaymentRepository {
       syncStatus: nextDebtSyncStatus,
     );
 
-    // Pastikan baris utang tersedia di SQLite sebelum menyimpan pembayaran
-    // (karena relasi FOREIGN KEY debt_id -> debts.id).
-    await _db.saveDebt(updatedLocalDebt);
-    await _db.savePayment(localPayment);
+    // Simpan pembaruan utang dan pembayaran secara atomik dalam 1 transaksi SQLite.
+    await _db.saveDebtAndPayment(updatedLocalDebt, localPayment);
 
     try {
       // Pastikan pelanggan & utang yang masih pending tersinkron lebih dulu.
@@ -154,26 +159,66 @@ class PaymentRepository {
         amount: amount,
         paymentDate: paymentDate,
         paymentId: paymentId,
-        targetPaidAmount: newPaidAmount,
       );
 
       await _db.markPaymentSynced(paymentId);
-      await _db.markDebtSynced(latestLocalDebt.id);
+      final remainingPending =
+          await _db.getPendingPaymentsSumForDebt(latestLocalDebt.id);
+      if (remainingPending == 0) {
+        await _db.markDebtSynced(latestLocalDebt.id);
+      }
       lastReadFromOffline = false;
 
       return PaymentRecordResult(
         payment: localPayment.copyWith(syncStatus: SyncStatus.synced),
-        updatedDebt: updatedLocalDebt.copyWith(syncStatus: SyncStatus.synced),
+        updatedDebt: updatedLocalDebt.copyWith(
+          syncStatus: remainingPending == 0
+              ? SyncStatus.synced
+              : SyncStatus.pendingUpdate,
+        ),
         savedOffline: false,
       );
     } on FirestoreServiceException catch (e) {
-      if (e.code != FirestoreErrorCode.unavailable) rethrow;
-      lastReadFromOffline = true;
-      return PaymentRecordResult(
-        payment: localPayment,
-        updatedDebt: updatedLocalDebt,
-        savedOffline: true,
-      );
+      if (e.code == FirestoreErrorCode.unavailable) {
+        lastReadFromOffline = true;
+        return PaymentRecordResult(
+          payment: localPayment,
+          updatedDebt: updatedLocalDebt,
+          savedOffline: true,
+        );
+      }
+      if (_isDefinitiveRejection(e.code)) {
+        DebtModel? debtToRestore = existingLocalDebt;
+        if (existingLocalDebt != null) {
+          final currentDebtInDb = await _db.getDebtById(latestLocalDebt.id);
+          if (currentDebtInDb != null &&
+              currentDebtInDb.syncStatus != SyncStatus.pendingCreate) {
+            debtToRestore = existingLocalDebt.copyWith(
+              syncStatus: currentDebtInDb.syncStatus,
+            );
+          }
+        }
+        await _db.rollbackPaymentAndRestoreDebt(
+          paymentId: paymentId,
+          debtId: latestLocalDebt.id,
+          previousDebt: debtToRestore,
+        );
+      }
+      rethrow;
+    }
+  }
+
+  static bool _isDefinitiveRejection(FirestoreErrorCode code) {
+    switch (code) {
+      case FirestoreErrorCode.unauthenticated:
+      case FirestoreErrorCode.unauthorized:
+      case FirestoreErrorCode.notFound:
+      case FirestoreErrorCode.permissionDenied:
+      case FirestoreErrorCode.invalidData:
+        return true;
+      case FirestoreErrorCode.unavailable:
+      case FirestoreErrorCode.unknown:
+        return false;
     }
   }
 
@@ -207,17 +252,20 @@ class PaymentRepository {
     final pendingPayments = await _db.getPendingPayments(uid);
     for (final payment in pendingPayments) {
       try {
-        final localDebt = await _db.getDebtById(payment.debtId);
         await _firestore.recordPayment(
           debtId: payment.debtId,
           amount: payment.amount,
           paymentDate: payment.paymentDate,
           paymentId: payment.id,
-          targetPaidAmount: localDebt?.paidAmount,
         );
         await _db.markPaymentSynced(payment.id);
-        if (localDebt != null && localDebt.syncStatus != SyncStatus.synced) {
-          await _db.markDebtSynced(localDebt.id);
+        final remainingPending =
+            await _db.getPendingPaymentsSumForDebt(payment.debtId);
+        if (remainingPending == 0) {
+          final localDebt = await _db.getDebtById(payment.debtId);
+          if (localDebt != null && localDebt.syncStatus != SyncStatus.synced) {
+            await _db.markDebtSynced(localDebt.id);
+          }
         }
         syncedCount++;
       } on FirestoreServiceException catch (e) {

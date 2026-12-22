@@ -5,6 +5,7 @@ import 'package:piutang/controllers/auth_controller.dart';
 import 'package:piutang/controllers/dashboard_controller.dart';
 import 'package:piutang/controllers/debt_controller.dart';
 import 'package:piutang/models/debt_model.dart';
+import 'package:piutang/views/widgets/piutang_bottom_nav.dart';
 
 class HomeView extends StatefulWidget {
   const HomeView({super.key});
@@ -77,23 +78,6 @@ class _HomeViewState extends State<HomeView> {
     );
   }
 
-  void _onBottomNavTap(int index) {
-    switch (index) {
-      case 0:
-        _dashboardController?.loadDashboard();
-        break;
-      case 1:
-        _openRouteAndRefresh(Routes.customers);
-        break;
-      case 2:
-        _openRouteAndRefresh(Routes.debts);
-        break;
-      case 3:
-        _openRouteAndRefresh(Routes.profile);
-        break;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -131,31 +115,10 @@ class _HomeViewState extends State<HomeView> {
           ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: 0,
-        onDestinationSelected: _onBottomNavTap,
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.dashboard_outlined),
-            selectedIcon: Icon(Icons.dashboard),
-            label: 'Dashboard',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.people_outline),
-            selectedIcon: Icon(Icons.people),
-            label: 'Pelanggan',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.receipt_long_outlined),
-            selectedIcon: Icon(Icons.receipt_long),
-            label: 'Utang',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.person_outline),
-            selectedIcon: Icon(Icons.person),
-            label: 'Profil',
-          ),
-        ],
+      bottomNavigationBar: PiutangBottomNav(
+        currentIndex: 0,
+        onCurrentTabTap: () => _dashboardController?.loadDashboard(),
+        onNavigateToRoute: _openRouteAndRefresh,
       ),
       body: RefreshIndicator(
         onRefresh: () async {

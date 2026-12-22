@@ -100,7 +100,13 @@ void main() {
       await tester.pumpWidget(buildTestApp());
       await tester.pumpAndSettle();
 
-      expect(find.text('Profil'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('Profil'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('P'), findsOneWidget);
       expect(find.text('Pak Budi'), findsOneWidget);
       expect(find.text('budi@warung.id'), findsOneWidget);

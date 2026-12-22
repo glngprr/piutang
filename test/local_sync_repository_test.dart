@@ -296,6 +296,40 @@ class _InMemoryLocalDatabaseDataSource implements LocalDatabaseDataSource {
       }
     }
   }
+
+  @override
+  Future<void> saveDebtAndPayment(
+    Map<String, dynamic> debtRow,
+    Map<String, dynamic> paymentRow,
+  ) async {
+    debts[debtRow['id'] as String] = Map<String, dynamic>.from(debtRow);
+    payments[paymentRow['id'] as String] = Map<String, dynamic>.from(paymentRow);
+  }
+
+  @override
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    Map<String, dynamic>? previousDebtRow,
+  }) async {
+    payments.remove(paymentId);
+    if (previousDebtRow != null) {
+      debts[debtId] = Map<String, dynamic>.from(previousDebtRow);
+    } else {
+      debts.remove(debtId);
+    }
+  }
+
+  @override
+  Future<int> getPendingPaymentsSumForDebt(String debtId) async {
+    int sum = 0;
+    for (final row in payments.values) {
+      if (row['debt_id'] == debtId && row['sync_status'] != SyncStatus.synced) {
+        sum += row['amount'] as int;
+      }
+    }
+    return sum;
+  }
 }
 
 class _FakeRemoteCustomers implements CustomerDataSource {

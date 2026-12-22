@@ -31,12 +31,20 @@ class DebtRepository {
     return uid;
   }
 
+  /// Mengambil daftar transaksi utang aktif langsung dari SQLite tanpa menunggu jaringan.
+  Future<List<DebtModel>> getLocalActiveDebts() {
+    final uid = _requireUid();
+    return _db.getActiveDebts(uid);
+  }
+
   /// Mengambil daftar transaksi utang aktif, melakukan sinkronisasi antrean
   /// jika online, dan membaca cache SQLite bila offline.
-  Future<List<DebtModel>> getActiveDebts() async {
+  Future<List<DebtModel>> getActiveDebts({bool syncFirst = true}) async {
     final uid = _requireUid();
     try {
-      await syncPendingData();
+      if (syncFirst) {
+        await syncPendingData();
+      }
       final remote = await _firestore.getActiveDebts();
       await _db.cacheRemoteDebts(uid, remote, isArchived: false);
       lastReadFromOffline = false;
@@ -383,19 +391,29 @@ class DebtRepository {
       try {
         switch (debt.syncStatus) {
           case SyncStatus.pendingCreate:
+            final pendingPaymentsSum =
+                await _db.getPendingPaymentsSumForDebt(debt.id);
+            final initialPaidAmount =
+                (debt.paidAmount - pendingPaymentsSum).clamp(0, debt.totalAmount);
             await _firestore.createDebt(
               customerId: debt.customerId,
               description: debt.description,
               totalAmount: debt.totalAmount,
               transactionDate: debt.transactionDate,
               dueDate: debt.dueDate,
-              paidAmount: debt.paidAmount,
+              paidAmount: initialPaidAmount,
               debtId: debt.id,
             );
             if (debt.isArchived) {
               await _firestore.archiveDebt(debt.id);
             }
-            await _db.markDebtSynced(debt.id);
+            if (pendingPaymentsSum > 0) {
+              await _db.saveDebt(
+                debt.copyWith(syncStatus: SyncStatus.pendingUpdate),
+              );
+            } else {
+              await _db.markDebtSynced(debt.id);
+            }
             break;
           case SyncStatus.pendingUpdate:
             await _firestore.updateDebt(

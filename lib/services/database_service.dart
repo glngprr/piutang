@@ -91,6 +91,19 @@ abstract class LocalDatabaseDataSource {
 
   Future<void> upsertPayment(Map<String, dynamic> row);
 
+  Future<void> saveDebtAndPayment(
+    Map<String, dynamic> debtRow,
+    Map<String, dynamic> paymentRow,
+  );
+
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    Map<String, dynamic>? previousDebtRow,
+  });
+
+  Future<int> getPendingPaymentsSumForDebt(String debtId);
+
   Future<List<Map<String, dynamic>>> getPaymentsByDebt(
     String userId,
     String debtId,
@@ -443,6 +456,66 @@ class _SqfliteLocalDataSource implements LocalDatabaseDataSource {
   }
 
   @override
+  Future<void> saveDebtAndPayment(
+    Map<String, dynamic> debtRow,
+    Map<String, dynamic> paymentRow,
+  ) async {
+    final db = await _getDb();
+    await db.transaction((txn) async {
+      await _upsertWithoutDelete(txn, DatabaseService.debtsTable, debtRow);
+      await _upsertWithoutDelete(txn, DatabaseService.paymentsTable, paymentRow);
+    });
+  }
+
+  @override
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    Map<String, dynamic>? previousDebtRow,
+  }) async {
+    final db = await _getDb();
+    await db.transaction((txn) async {
+      await txn.delete(
+        DatabaseService.paymentsTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[paymentId],
+      );
+      if (previousDebtRow != null) {
+        await _upsertWithoutDelete(
+          txn,
+          DatabaseService.debtsTable,
+          previousDebtRow,
+        );
+      } else {
+        await txn.delete(
+          DatabaseService.debtsTable,
+          where: 'id = ?',
+          whereArgs: <Object?>[debtId],
+        );
+      }
+    });
+  }
+
+  @override
+  Future<int> getPendingPaymentsSumForDebt(String debtId) async {
+    final db = await _getDb();
+    final rows = await db.query(
+      DatabaseService.paymentsTable,
+      columns: <String>['amount'],
+      where: 'debt_id = ? AND sync_status != ?',
+      whereArgs: <Object?>[debtId, SyncStatus.synced],
+    );
+    int sum = 0;
+    for (final row in rows) {
+      final amount = row['amount'];
+      if (amount is int) {
+        sum += amount;
+      }
+    }
+    return sum;
+  }
+
+  @override
   Future<List<Map<String, dynamic>>> getPaymentsByDebt(
     String userId,
     String debtId,
@@ -742,6 +815,29 @@ class DatabaseService {
 
   Future<void> savePayment(PaymentModel payment) {
     return _dataSource.upsertPayment(payment.toSqliteMap());
+  }
+
+  Future<void> saveDebtAndPayment(DebtModel debt, PaymentModel payment) {
+    return _dataSource.saveDebtAndPayment(
+      debt.toSqliteMap(),
+      payment.toSqliteMap(),
+    );
+  }
+
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    DebtModel? previousDebt,
+  }) {
+    return _dataSource.rollbackPaymentAndRestoreDebt(
+      paymentId: paymentId,
+      debtId: debtId,
+      previousDebtRow: previousDebt?.toSqliteMap(),
+    );
+  }
+
+  Future<int> getPendingPaymentsSumForDebt(String debtId) {
+    return _dataSource.getPendingPaymentsSumForDebt(debtId);
   }
 
   Future<List<PaymentModel>> getPaymentsByDebt(

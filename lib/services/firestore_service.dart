@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -60,9 +61,13 @@ abstract class CustomerDataSource {
 }
 
 class _FirebaseCustomerDataSource implements CustomerDataSource {
-  _FirebaseCustomerDataSource(this._firestoreProvider);
+  _FirebaseCustomerDataSource(
+    this._firestoreProvider, {
+    Duration timeout = FirestoreService.defaultOperationTimeout,
+  }) : _timeout = timeout;
 
   final FirebaseFirestore Function() _firestoreProvider;
+  final Duration _timeout;
 
   CollectionReference<Map<String, dynamic>> get _collection =>
       _firestoreProvider().collection(FirestoreService.customersCollection);
@@ -72,7 +77,7 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
     String customerId,
     Map<String, dynamic> data,
   ) {
-    return _collection.doc(customerId).set(data);
+    return _collection.doc(customerId).set(data).timeout(_timeout);
   }
 
   @override
@@ -80,7 +85,8 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
     final snapshot = await _collection
         .where('user_id', isEqualTo: userId)
         .where('is_archived', isEqualTo: false)
-        .get();
+        .get()
+        .timeout(_timeout);
 
     return snapshot.docs.map((doc) {
       final data = Map<String, dynamic>.from(doc.data());
@@ -94,7 +100,8 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
     final snapshot = await _collection
         .where('user_id', isEqualTo: userId)
         .where('is_archived', isEqualTo: true)
-        .get();
+        .get()
+        .timeout(_timeout);
 
     return snapshot.docs.map((doc) {
       final data = Map<String, dynamic>.from(doc.data());
@@ -105,7 +112,7 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
 
   @override
   Future<Map<String, dynamic>?> getCustomerById(String customerId) async {
-    final doc = await _collection.doc(customerId).get();
+    final doc = await _collection.doc(customerId).get().timeout(_timeout);
     if (!doc.exists) return null;
 
     final raw = doc.data();
@@ -121,26 +128,26 @@ class _FirebaseCustomerDataSource implements CustomerDataSource {
     String customerId,
     Map<String, dynamic> data,
   ) {
-    return _collection.doc(customerId).update(data);
+    return _collection.doc(customerId).update(data).timeout(_timeout);
   }
 
   @override
   Future<void> archiveCustomer(String customerId) {
     return _collection.doc(customerId).update(<String, dynamic>{
       'is_archived': true,
-    });
+    }).timeout(_timeout);
   }
 
   @override
   Future<void> restoreCustomer(String customerId) {
     return _collection.doc(customerId).update(<String, dynamic>{
       'is_archived': false,
-    });
+    }).timeout(_timeout);
   }
 
   @override
   Future<void> deleteCustomer(String customerId) {
-    return _collection.doc(customerId).delete();
+    return _collection.doc(customerId).delete().timeout(_timeout);
   }
 }
 
@@ -170,16 +177,20 @@ abstract class DebtDataSource {
 }
 
 class _FirebaseDebtDataSource implements DebtDataSource {
-  _FirebaseDebtDataSource(this._firestoreProvider);
+  _FirebaseDebtDataSource(
+    this._firestoreProvider, {
+    Duration timeout = FirestoreService.defaultOperationTimeout,
+  }) : _timeout = timeout;
 
   final FirebaseFirestore Function() _firestoreProvider;
+  final Duration _timeout;
 
   CollectionReference<Map<String, dynamic>> get _collection =>
       _firestoreProvider().collection(FirestoreService.debtsCollection);
 
   @override
   Future<void> createDebt(String debtId, Map<String, dynamic> data) {
-    return _collection.doc(debtId).set(data);
+    return _collection.doc(debtId).set(data).timeout(_timeout);
   }
 
   @override
@@ -187,7 +198,8 @@ class _FirebaseDebtDataSource implements DebtDataSource {
     final snapshot = await _collection
         .where('user_id', isEqualTo: userId)
         .where('is_archived', isEqualTo: false)
-        .get();
+        .get()
+        .timeout(_timeout);
 
     return snapshot.docs.map((doc) {
       final data = Map<String, dynamic>.from(doc.data());
@@ -201,7 +213,8 @@ class _FirebaseDebtDataSource implements DebtDataSource {
     final snapshot = await _collection
         .where('user_id', isEqualTo: userId)
         .where('is_archived', isEqualTo: true)
-        .get();
+        .get()
+        .timeout(_timeout);
 
     return snapshot.docs.map((doc) {
       final data = Map<String, dynamic>.from(doc.data());
@@ -219,7 +232,8 @@ class _FirebaseDebtDataSource implements DebtDataSource {
         .where('user_id', isEqualTo: userId)
         .where('customer_id', isEqualTo: customerId)
         .where('is_archived', isEqualTo: false)
-        .get();
+        .get()
+        .timeout(_timeout);
 
     return snapshot.docs.map((doc) {
       final data = Map<String, dynamic>.from(doc.data());
@@ -230,7 +244,7 @@ class _FirebaseDebtDataSource implements DebtDataSource {
 
   @override
   Future<Map<String, dynamic>?> getDebtById(String debtId) async {
-    final doc = await _collection.doc(debtId).get();
+    final doc = await _collection.doc(debtId).get().timeout(_timeout);
     if (!doc.exists) return null;
 
     final raw = doc.data();
@@ -243,26 +257,26 @@ class _FirebaseDebtDataSource implements DebtDataSource {
 
   @override
   Future<void> updateDebt(String debtId, Map<String, dynamic> data) {
-    return _collection.doc(debtId).update(data);
+    return _collection.doc(debtId).update(data).timeout(_timeout);
   }
 
   @override
   Future<void> archiveDebt(String debtId) {
     return _collection.doc(debtId).update(<String, dynamic>{
       'is_archived': true,
-    });
+    }).timeout(_timeout);
   }
 
   @override
   Future<void> restoreDebt(String debtId) {
     return _collection.doc(debtId).update(<String, dynamic>{
       'is_archived': false,
-    });
+    }).timeout(_timeout);
   }
 
   @override
   Future<void> deleteDebt(String debtId) {
-    return _collection.doc(debtId).delete();
+    return _collection.doc(debtId).delete().timeout(_timeout);
   }
 }
 
@@ -287,9 +301,13 @@ abstract class PaymentDataSource {
 }
 
 class _FirebasePaymentDataSource implements PaymentDataSource {
-  _FirebasePaymentDataSource(this._firestoreProvider);
+  _FirebasePaymentDataSource(
+    this._firestoreProvider, {
+    Duration timeout = FirestoreService.defaultOperationTimeout,
+  }) : _timeout = timeout;
 
   final FirebaseFirestore Function() _firestoreProvider;
+  final Duration _timeout;
 
   CollectionReference<Map<String, dynamic>> get _paymentsCollection =>
       _firestoreProvider().collection(FirestoreService.paymentsCollection);
@@ -304,12 +322,87 @@ class _FirebasePaymentDataSource implements PaymentDataSource {
     required String debtId,
     required int newPaidAmount,
   }) async {
-    final batch = _firestoreProvider().batch();
-    batch.set(_paymentsCollection.doc(paymentId), paymentData);
-    batch.update(_debtsCollection.doc(debtId), <String, dynamic>{
-      'paid_amount': newPaidAmount,
-    });
-    await batch.commit();
+    await _firestoreProvider().runTransaction((txn) async {
+      final paymentRef = _paymentsCollection.doc(paymentId);
+      final debtRef = _debtsCollection.doc(debtId);
+
+      final paymentSnap = await txn.get(paymentRef);
+      if (paymentSnap.exists) {
+        final existing = paymentSnap.data();
+        if (existing != null &&
+            _isMatchingPaymentPayload(existing, paymentData)) {
+          return;
+        }
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'ID pembayaran sudah digunakan dengan data yang berbeda.',
+        );
+      }
+
+      final debtSnap = await txn.get(debtRef);
+      final debtData = debtSnap.data();
+      if (!debtSnap.exists || debtData == null) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.notFound,
+          'Transaksi utang tidak ditemukan.',
+        );
+      }
+      if (debtData['user_id'] != paymentData['user_id']) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.unauthorized,
+          'Debt document does not belong to the authenticated owner.',
+        );
+      }
+      if (debtData['is_archived'] == true) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Transaksi utang yang diarsipkan tidak dapat menerima pembayaran.',
+        );
+      }
+
+      final totalAmount = debtData['total_amount'] as int;
+      final currentPaid = debtData['paid_amount'] as int? ?? 0;
+      final amount = paymentData['amount'] as int;
+      if (currentPaid >= totalAmount) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Transaksi sudah lunas dan tidak dapat menerima pembayaran tambahan.',
+        );
+      }
+      if (amount > totalAmount - currentPaid) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Nominal pembayaran tidak boleh melebihi sisa utang.',
+        );
+      }
+
+      txn.set(paymentRef, paymentData);
+      txn.update(debtRef, <String, dynamic>{
+        'paid_amount': currentPaid + amount,
+        'last_payment_id': paymentId,
+      });
+    }).timeout(_timeout);
+  }
+
+  static bool _isMatchingPaymentPayload(
+    Map<String, dynamic> existing,
+    Map<String, dynamic> expected,
+  ) {
+    if (existing['user_id'] != expected['user_id'] ||
+        existing['debt_id'] != expected['debt_id'] ||
+        existing['amount'] != expected['amount']) {
+      return false;
+    }
+    final existingDate = DateTime.tryParse(
+      existing['payment_date']?.toString() ?? '',
+    );
+    final expectedDate = DateTime.tryParse(
+      expected['payment_date']?.toString() ?? '',
+    );
+    if (existingDate == null || expectedDate == null) {
+      return existing['payment_date'] == expected['payment_date'];
+    }
+    return existingDate.isAtSameMomentAs(expectedDate);
   }
 
   @override
@@ -320,7 +413,8 @@ class _FirebasePaymentDataSource implements PaymentDataSource {
     final snapshot = await _paymentsCollection
         .where('user_id', isEqualTo: userId)
         .where('debt_id', isEqualTo: debtId)
-        .get();
+        .get()
+        .timeout(_timeout);
 
     return snapshot.docs.map((doc) {
       final data = Map<String, dynamic>.from(doc.data());
@@ -333,7 +427,8 @@ class _FirebasePaymentDataSource implements PaymentDataSource {
   Future<List<Map<String, dynamic>>> getAllPayments(String userId) async {
     final snapshot = await _paymentsCollection
         .where('user_id', isEqualTo: userId)
-        .get();
+        .get()
+        .timeout(_timeout);
 
     return snapshot.docs.map((doc) {
       final data = Map<String, dynamic>.from(doc.data());
@@ -344,7 +439,7 @@ class _FirebasePaymentDataSource implements PaymentDataSource {
 
   @override
   Future<Map<String, dynamic>?> getPaymentById(String paymentId) async {
-    final doc = await _paymentsCollection.doc(paymentId).get();
+    final doc = await _paymentsCollection.doc(paymentId).get().timeout(_timeout);
     if (!doc.exists) return null;
 
     final raw = doc.data();
@@ -374,6 +469,8 @@ class FirestoreService {
         _currentUidProvider = currentUidProvider ??
             (() => FirebaseAuth.instance.currentUser?.uid),
         _idGenerator = idGenerator ?? generateClientId;
+
+  static const Duration defaultOperationTimeout = Duration(seconds: 10);
 
   static const String customersCollection = 'customers';
   static const String debtsCollection = 'debts';
@@ -437,6 +534,13 @@ class FirestoreService {
 
   Never _rethrowMapped(Object error) {
     if (error is FirestoreServiceException) throw error;
+    if (error is TimeoutException) {
+      throw FirestoreServiceException(
+        FirestoreErrorCode.unavailable,
+        'Waktu koneksi ke server habis. Periksa jaringan Anda.',
+        cause: error,
+      );
+    }
     if (error is FormatException) {
       throw FirestoreServiceException(
         FirestoreErrorCode.invalidData,
@@ -1003,7 +1107,7 @@ class FirestoreService {
           : _idGenerator();
 
       // Idempoten saat retry sinkronisasi: jika dokumen pembayaran sudah ada,
-      // pastikan tidak membuat duplikasi atau menambah paid_amount dua kali.
+      // pastikan pemilik dan seluruh data pembayaran identik; tolak jika konflik.
       if (paymentId != null && paymentId.trim().isNotEmpty) {
         final existingPayment = await _paymentDataSource.getPaymentById(targetId);
         if (existingPayment != null) {
@@ -1013,37 +1117,41 @@ class FirestoreService {
               'Payment document does not belong to the authenticated owner.',
             );
           }
-          return PaymentModel.fromMap(existingPayment);
+          final existingModel = PaymentModel.fromMap(existingPayment);
+          if (existingModel.debtId != validDebtId ||
+              existingModel.amount != validAmount ||
+              !existingModel.paymentDate.isAtSameMomentAs(paymentDate)) {
+            throw const FirestoreServiceException(
+              FirestoreErrorCode.invalidData,
+              'ID pembayaran sudah digunakan dengan data yang berbeda.',
+            );
+          }
+          return existingModel;
         }
       }
 
       final debtDoc = await _requireOwnedDebtDoc(uid, validDebtId);
       final debt = DebtModel.fromMap(debtDoc);
 
-      final int nextPaidAmount;
-      if (targetPaidAmount != null) {
-        if (targetPaidAmount < 0 || targetPaidAmount > debt.totalAmount) {
-          throw const FirestoreServiceException(
-            FirestoreErrorCode.invalidData,
-            'Nominal pembayaran melebihi sisa utang.',
-          );
-        }
-        nextPaidAmount = targetPaidAmount;
-      } else {
-        if (debt.isPaidOff) {
-          throw const FirestoreServiceException(
-            FirestoreErrorCode.invalidData,
-            'Transaksi sudah lunas dan tidak dapat menerima pembayaran tambahan.',
-          );
-        }
-        if (validAmount > debt.remainingAmount) {
-          throw const FirestoreServiceException(
-            FirestoreErrorCode.invalidData,
-            'Nominal pembayaran tidak boleh melebihi sisa utang.',
-          );
-        }
-        nextPaidAmount = debt.paidAmount + validAmount;
+      if (debt.isArchived) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Transaksi utang yang diarsipkan tidak dapat menerima pembayaran.',
+        );
       }
+      if (debt.isPaidOff) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Transaksi sudah lunas dan tidak dapat menerima pembayaran tambahan.',
+        );
+      }
+      if (validAmount > debt.remainingAmount) {
+        throw const FirestoreServiceException(
+          FirestoreErrorCode.invalidData,
+          'Nominal pembayaran tidak boleh melebihi sisa utang.',
+        );
+      }
+      final nextPaidAmount = debt.paidAmount + validAmount;
 
       final payment = PaymentModel(
         id: targetId,

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:get/get.dart';
 import 'package:piutang/models/customer_model.dart';
 import 'package:piutang/models/debt_model.dart';
@@ -100,22 +102,23 @@ class DashboardController extends GetxController {
 
   void clearError() => errorMessage.value = null;
 
-  /// Memuat data Dashboard dari Firestore/SQLite sekaligus menyelaraskan
-  /// jadwal notifikasi pengingat jatuh tempo (BR-10).
+  /// Memuat data Dashboard secara local-first dari SQLite terlebih dahulu
+  /// agar tampilan langsung siap tanpa menunggu jaringan, lalu menjalankan
+  /// sinkronisasi & pembaruan Firestore di latar belakang.
   Future<void> loadDashboard() async {
     if (isLoading.value) return;
     isLoading.value = true;
     errorMessage.value = null;
 
+    var localLoaded = false;
     try {
-      final fetchedCustomers = await _customerRepository.getActiveCustomers();
-      final fetchedDebts = await _debtRepository.getActiveDebts();
+      final localCustomers = await _customerRepository.getLocalActiveCustomers();
+      final localDebts = await _debtRepository.getLocalActiveDebts();
 
-      customers.assignAll(fetchedCustomers);
-      debts.assignAll(fetchedDebts);
-      isOfflineMode.value = _debtRepository.lastReadFromOffline ||
-          _customerRepository.lastReadFromOffline;
+      customers.assignAll(localCustomers);
+      debts.assignAll(localDebts);
       pendingSyncCount.value = await _debtRepository.getPendingSyncCount();
+      localLoaded = true;
 
       if (_notificationService != null) {
         final summary = await _notificationService.syncDebtReminders(
@@ -131,15 +134,21 @@ class DashboardController extends GetxController {
     } finally {
       isLoading.value = false;
     }
+
+    if (localLoaded) {
+      unawaited(syncNow(silentOffline: true));
+    }
   }
 
   /// Menjalankan sinkronisasi penuh (`customers -> debts -> payments`).
-  Future<SyncBatchResult> syncNow() async {
+  Future<SyncBatchResult> syncNow({bool silentOffline = false}) async {
     if (isSyncing.value) {
       return const SyncBatchResult(syncedCount: 0, failedCount: 0);
     }
     isSyncing.value = true;
-    errorMessage.value = null;
+    if (!silentOffline) {
+      errorMessage.value = null;
+    }
 
     try {
       final result = _paymentRepository != null
@@ -149,10 +158,14 @@ class DashboardController extends GetxController {
           (_paymentRepository?.lastReadFromOffline ?? false);
 
       if (!result.hasFailures) {
-        final fetchedCustomers = await _customerRepository.getActiveCustomers();
-        final fetchedDebts = await _debtRepository.getActiveDebts();
+        final fetchedCustomers =
+            await _customerRepository.getActiveCustomers(syncFirst: false);
+        final fetchedDebts =
+            await _debtRepository.getActiveDebts(syncFirst: false);
         customers.assignAll(fetchedCustomers);
         debts.assignAll(fetchedDebts);
+        isOfflineMode.value = _debtRepository.lastReadFromOffline ||
+            _customerRepository.lastReadFromOffline;
         if (_notificationService != null) {
           final summary = await _notificationService.syncDebtReminders(
             debts,
@@ -160,18 +173,23 @@ class DashboardController extends GetxController {
           );
           scheduledReminderCount.value = summary.scheduledCount;
         }
-      } else if (result.errorMessage != null) {
+      } else if (!silentOffline && result.errorMessage != null) {
         errorMessage.value = result.errorMessage;
       }
 
       pendingSyncCount.value = await _debtRepository.getPendingSyncCount();
       return result;
     } on FirestoreServiceException catch (e) {
-      errorMessage.value = _messageFromException(e);
+      if (e.code == FirestoreErrorCode.unavailable) {
+        isOfflineMode.value = true;
+      }
+      if (!silentOffline || e.code != FirestoreErrorCode.unavailable) {
+        errorMessage.value = _messageFromException(e);
+      }
       return SyncBatchResult(
         syncedCount: 0,
         failedCount: 1,
-        errorMessage: errorMessage.value,
+        errorMessage: _messageFromException(e),
       );
     } finally {
       isSyncing.value = false;

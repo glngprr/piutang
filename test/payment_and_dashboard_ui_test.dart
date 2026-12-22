@@ -7,6 +7,7 @@ import 'package:get/get.dart';
 import 'package:piutang/app/routes/app_pages.dart';
 import 'package:piutang/app/routes/app_routes.dart';
 import 'package:piutang/controllers/auth_controller.dart';
+import 'package:piutang/controllers/dashboard_controller.dart';
 import 'package:piutang/controllers/payment_controller.dart';
 import 'package:piutang/models/debt_model.dart';
 import 'package:piutang/services/auth_service.dart';
@@ -172,21 +173,76 @@ class _MemDb implements LocalDatabaseDataSource {
   Future<void> upsertDebt(Map<String, dynamic> row) async => debts[row['id'] as String] = Map<String, dynamic>.from(row);
   @override
   Future<void> upsertPayment(Map<String, dynamic> row) async => payments[row['id'] as String] = Map<String, dynamic>.from(row);
+  @override
+  Future<void> saveDebtAndPayment(Map<String, dynamic> debtRow, Map<String, dynamic> paymentRow) async {
+    debts[debtRow['id'] as String] = Map<String, dynamic>.from(debtRow);
+    payments[paymentRow['id'] as String] = Map<String, dynamic>.from(paymentRow);
+  }
+  @override
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    Map<String, dynamic>? previousDebtRow,
+  }) async {
+    payments.remove(paymentId);
+    if (previousDebtRow != null) {
+      debts[debtId] = Map<String, dynamic>.from(previousDebtRow);
+    } else {
+      debts.remove(debtId);
+    }
+  }
+  @override
+  Future<int> getPendingPaymentsSumForDebt(String debtId) async {
+    int sum = 0;
+    for (final row in payments.values) {
+      if (row['debt_id'] == debtId && row['sync_status'] != SyncStatus.synced) {
+        sum += row['amount'] as int;
+      }
+    }
+    return sum;
+  }
 }
 
 class _MemRemote implements CustomerDataSource, DebtDataSource, PaymentDataSource {
   final Map<String, Map<String, dynamic>> customers = <String, Map<String, dynamic>>{};
   final Map<String, Map<String, dynamic>> debts = <String, Map<String, dynamic>>{};
   final Map<String, Map<String, dynamic>> payments = <String, Map<String, dynamic>>{};
+  final List<String> syncOrder = <String>[];
+  Completer<void>? remoteGate;
+  bool isOffline = false;
+
+  Future<void> _guard() async {
+    final gate = remoteGate;
+    if (gate != null) {
+      await gate.future;
+    }
+    if (isOffline) {
+      throw FirebaseException(plugin: 'cloud_firestore', code: 'unavailable');
+    }
+  }
 
   @override
-  Future<void> archiveCustomer(String id) async => customers[id]?['is_archived'] = true;
+  Future<void> archiveCustomer(String id) async {
+    await _guard();
+    customers[id]?['is_archived'] = true;
+  }
   @override
-  Future<void> archiveDebt(String id) async => debts[id]?['is_archived'] = true;
+  Future<void> archiveDebt(String id) async {
+    await _guard();
+    debts[id]?['is_archived'] = true;
+  }
   @override
-  Future<void> createCustomer(String id, Map<String, dynamic> data) async => customers[id] = Map<String, dynamic>.from(data);
+  Future<void> createCustomer(String id, Map<String, dynamic> data) async {
+    await _guard();
+    syncOrder.add('customer:$id');
+    customers[id] = Map<String, dynamic>.from(data);
+  }
   @override
-  Future<void> createDebt(String id, Map<String, dynamic> data) async => debts[id] = Map<String, dynamic>.from(data);
+  Future<void> createDebt(String id, Map<String, dynamic> data) async {
+    await _guard();
+    syncOrder.add('debt:$id');
+    debts[id] = Map<String, dynamic>.from(data);
+  }
   @override
   Future<void> createPaymentAndUpdateDebt({
     required String paymentId,
@@ -194,6 +250,8 @@ class _MemRemote implements CustomerDataSource, DebtDataSource, PaymentDataSourc
     required String debtId,
     required int newPaidAmount,
   }) async {
+    await _guard();
+    syncOrder.add('payment:$paymentId');
     payments[paymentId] = Map<String, dynamic>.from(paymentData);
     if (debts.containsKey(debtId)) debts[debtId] = {...debts[debtId]!, 'paid_amount': newPaidAmount};
   }
@@ -202,14 +260,20 @@ class _MemRemote implements CustomerDataSource, DebtDataSource, PaymentDataSourc
   @override
   Future<void> deleteDebt(String id) async => debts.remove(id);
   @override
-  Future<List<Map<String, dynamic>>> getActiveCustomers(String uid) async =>
-      customers.values.where((d) => d['user_id'] == uid && d['is_archived'] == false).map(Map<String, dynamic>.from).toList();
+  Future<List<Map<String, dynamic>>> getActiveCustomers(String uid) async {
+    await _guard();
+    return customers.values.where((d) => d['user_id'] == uid && d['is_archived'] == false).map(Map<String, dynamic>.from).toList();
+  }
   @override
-  Future<List<Map<String, dynamic>>> getActiveDebts(String uid) async =>
-      debts.values.where((d) => d['user_id'] == uid && d['is_archived'] == false).map(Map<String, dynamic>.from).toList();
+  Future<List<Map<String, dynamic>>> getActiveDebts(String uid) async {
+    await _guard();
+    return debts.values.where((d) => d['user_id'] == uid && d['is_archived'] == false).map(Map<String, dynamic>.from).toList();
+  }
   @override
-  Future<List<Map<String, dynamic>>> getAllPayments(String uid) async =>
-      payments.values.where((p) => p['user_id'] == uid).map(Map<String, dynamic>.from).toList();
+  Future<List<Map<String, dynamic>>> getAllPayments(String uid) async {
+    await _guard();
+    return payments.values.where((p) => p['user_id'] == uid).map(Map<String, dynamic>.from).toList();
+  }
   @override
   Future<List<Map<String, dynamic>>> getArchivedCustomers(String uid) async =>
       customers.values.where((d) => d['user_id'] == uid && d['is_archived'] == true).map(Map<String, dynamic>.from).toList();
@@ -219,15 +283,23 @@ class _MemRemote implements CustomerDataSource, DebtDataSource, PaymentDataSourc
   @override
   Future<Map<String, dynamic>?> getCustomerById(String id) async => customers[id];
   @override
-  Future<Map<String, dynamic>?> getDebtById(String id) async => debts[id];
+  Future<Map<String, dynamic>?> getDebtById(String id) async {
+    await _guard();
+    return debts[id];
+  }
   @override
   Future<List<Map<String, dynamic>>> getDebtsByCustomer(String uid, String cid) async =>
       debts.values.where((d) => d['user_id'] == uid && d['customer_id'] == cid).map(Map<String, dynamic>.from).toList();
   @override
-  Future<Map<String, dynamic>?> getPaymentById(String id) async => payments[id];
+  Future<Map<String, dynamic>?> getPaymentById(String id) async {
+    await _guard();
+    return payments[id];
+  }
   @override
-  Future<List<Map<String, dynamic>>> getPaymentsByDebt(String uid, String did) async =>
-      payments.values.where((p) => p['user_id'] == uid && p['debt_id'] == did).map(Map<String, dynamic>.from).toList();
+  Future<List<Map<String, dynamic>>> getPaymentsByDebt(String uid, String did) async {
+    await _guard();
+    return payments.values.where((p) => p['user_id'] == uid && p['debt_id'] == did).map(Map<String, dynamic>.from).toList();
+  }
   @override
   Future<void> restoreCustomer(String id) async => customers[id]?['is_archived'] = false;
   @override
@@ -423,5 +495,68 @@ void main() {
         expect(fakeDriver.scheduled, isEmpty);
       },
     );
+
+    test(
+        'DashboardController memuat data SQLite lebih dulu saat Firestore lambat/offline lalu menyinkronkan customers -> debts -> payments berurutan',
+        () async {
+      remote.isOffline = true;
+      final cust = await customerRepo.createCustomer(name: 'Pak Budi');
+      final debt = await debtRepo.createDebt(
+        customerId: cust.id,
+        description: 'Beras 10kg',
+        totalAmount: 100000,
+        transactionDate: DateTime(2026, 12, 1),
+        dueDate: DateTime(2026, 12, 25),
+      );
+      await paymentRepo.recordPayment(
+        debt: debt,
+        amount: 10000,
+        paymentDate: DateTime(2026, 12, 5),
+      );
+      expect(await paymentRepo.getPendingSyncCount(), 3);
+
+      // Saat Firestore menggantung di gate, loadDashboard() tetap langsung selesai
+      // dan menampilkan data SQLite.
+      remote.isOffline = false;
+      final gate = Completer<void>();
+      remote.remoteGate = gate;
+
+      final dashboard = DashboardController(
+        debtRepository: debtRepo,
+        customerRepository: customerRepo,
+        paymentRepository: paymentRepo,
+        notificationService: notificationService,
+      );
+
+      await dashboard.loadDashboard();
+
+      expect(dashboard.isLoading.value, isFalse);
+      expect(dashboard.customers.length, 1);
+      expect(dashboard.debts.length, 1);
+      expect(dashboard.totalRemainingReceivables, 90000);
+      expect(dashboard.errorMessage.value, isNull);
+
+      // Lepaskan gate jaringan -> sinkronisasi latar belakang menyelesaikan antrean
+      // dengan urutan customers -> debts -> payments tanpa duplikasi.
+      gate.complete();
+      remote.remoteGate = null;
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(dashboard.isSyncing.value, isFalse);
+      expect(dashboard.pendingSyncCount.value, 0);
+      expect(remote.syncOrder, <String>[
+        'customer:${cust.id}',
+        'debt:${debt.id}',
+        'payment:rec-3',
+      ]);
+      expect(remote.payments.length, 1);
+      expect(remote.debts[debt.id]?['paid_amount'], 10000);
+
+      // Sync ulang tidak menduplikasi pembayaran.
+      final resync = await dashboard.syncNow();
+      expect(resync.syncedCount, 0);
+      expect(remote.payments.length, 1);
+      expect(remote.debts[debt.id]?['paid_amount'], 10000);
+    });
   });
 }
