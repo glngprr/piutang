@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:piutang/app/routes/app_routes.dart';
 import 'package:piutang/controllers/customer_controller.dart';
 import 'package:piutang/models/customer_model.dart';
+import 'package:piutang/views/widgets/piutang_bottom_nav.dart';
 
 class CustomerListView extends StatefulWidget {
   const CustomerListView({super.key});
@@ -102,6 +103,7 @@ class _CustomerListViewState extends State<CustomerListView> {
         icon: const Icon(Icons.person_add_outlined),
         label: const Text('Tambah'),
       ),
+      bottomNavigationBar: const PiutangBottomNav(currentIndex: 1),
       body: Obx(() {
         final isLoading = _controller.isLoading.value;
         final isSaving = _controller.isSaving.value;

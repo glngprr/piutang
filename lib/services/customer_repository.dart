@@ -43,12 +43,20 @@ class CustomerRepository {
     return uid;
   }
 
+  /// Mengambil daftar pelanggan aktif langsung dari SQLite tanpa menunggu jaringan.
+  Future<List<CustomerModel>> getLocalActiveCustomers() {
+    final uid = _requireUid();
+    return _db.getActiveCustomers(uid);
+  }
+
   /// Mengambil daftar pelanggan aktif. Jika sedang offline (`unavailable`),
   /// otomatis membaca cache lokal dari SQLite.
-  Future<List<CustomerModel>> getActiveCustomers() async {
+  Future<List<CustomerModel>> getActiveCustomers({bool syncFirst = true}) async {
     final uid = _requireUid();
     try {
-      await syncPendingCustomers();
+      if (syncFirst) {
+        await syncPendingCustomers();
+      }
       final remote = await _firestore.getActiveCustomers();
       await _db.cacheRemoteCustomers(uid, remote, isArchived: false);
       lastReadFromOffline = false;

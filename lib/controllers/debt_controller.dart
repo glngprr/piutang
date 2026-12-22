@@ -4,19 +4,28 @@ import 'package:piutang/models/debt_model.dart';
 import 'package:piutang/services/customer_repository.dart';
 import 'package:piutang/services/debt_repository.dart';
 import 'package:piutang/services/firestore_service.dart';
+import 'package:piutang/services/notification_service.dart';
+import 'package:piutang/services/payment_repository.dart';
 
 /// Mengelola state daftar utang pelanggan, validasi transaksi utang,
 /// serta sinkronisasi antara SQLite dan Cloud Firestore.
 class DebtController extends GetxController {
   DebtController(
     this._debtRepository, {
-    this._customerRepository,
-    this._firestoreService,
-  });
+    CustomerRepository? customerRepository,
+    FirestoreService? firestoreService,
+    PaymentRepository? paymentRepository,
+    NotificationService? notificationService,
+  })  : _customerRepository = customerRepository,
+        _firestoreService = firestoreService,
+        _paymentRepository = paymentRepository,
+        _notificationService = notificationService;
 
   final DebtRepository _debtRepository;
   final CustomerRepository? _customerRepository;
   final FirestoreService? _firestoreService;
+  final PaymentRepository? _paymentRepository;
+  final NotificationService? _notificationService;
 
   final RxList<DebtModel> debts = <DebtModel>[].obs;
   final RxList<DebtModel> archivedDebts = <DebtModel>[].obs;
@@ -179,6 +188,10 @@ class DebtController extends GetxController {
       isOfflineMode.value = _debtRepository.lastReadFromOffline ||
           (_customerRepository?.lastReadFromOffline ?? false);
       await _refreshPendingCount();
+      await _notificationService?.syncDebtReminders(
+        debts,
+        customerNameResolver: findCustomerName,
+      );
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
     } catch (_) {
@@ -256,6 +269,10 @@ class DebtController extends GetxController {
       debts.add(created);
       isOfflineMode.value = _debtRepository.lastReadFromOffline;
       await _refreshPendingCount();
+      await _notificationService?.scheduleDebtReminder(
+        created,
+        customerName: findCustomerName(created.customerId),
+      );
       return true;
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
@@ -308,6 +325,10 @@ class DebtController extends GetxController {
       }
       isOfflineMode.value = _debtRepository.lastReadFromOffline;
       await _refreshPendingCount();
+      await _notificationService?.scheduleDebtReminder(
+        updated,
+        customerName: findCustomerName(updated.customerId),
+      );
       return updated;
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
@@ -331,6 +352,7 @@ class DebtController extends GetxController {
       debts.removeWhere((d) => d.id == debtId);
       isOfflineMode.value = _debtRepository.lastReadFromOffline;
       await _refreshPendingCount();
+      await _notificationService?.cancelDebtReminder(debtId);
       return true;
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
@@ -357,6 +379,10 @@ class DebtController extends GetxController {
       }
       isOfflineMode.value = _debtRepository.lastReadFromOffline;
       await _refreshPendingCount();
+      await _notificationService?.scheduleDebtReminder(
+        restored,
+        customerName: findCustomerName(restored.customerId),
+      );
       return true;
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
@@ -381,6 +407,7 @@ class DebtController extends GetxController {
       archivedDebts.removeWhere((d) => d.id == debtId);
       isOfflineMode.value = _debtRepository.lastReadFromOffline;
       await _refreshPendingCount();
+      await _notificationService?.cancelDebtReminder(debtId);
       return true;
     } on FirestoreServiceException catch (e) {
       errorMessage.value = _messageFromException(e);
@@ -393,6 +420,20 @@ class DebtController extends GetxController {
     }
   }
 
+  /// Memperbarui entri utang di daftar aktif (misalnya setelah pembayaran
+  /// dicatat) serta menyelaraskan jadwal pengingat jatuh tempo (BR-10).
+  Future<void> applyUpdatedDebt(DebtModel updatedDebt) async {
+    final idx = debts.indexWhere((d) => d.id == updatedDebt.id);
+    if (idx != -1) {
+      debts[idx] = updatedDebt;
+    }
+    await _refreshPendingCount();
+    await _notificationService?.scheduleDebtReminder(
+      updatedDebt,
+      customerName: findCustomerName(updatedDebt.customerId),
+    );
+  }
+
   /// Mengirim ulang seluruh data pending di SQLite ke Cloud Firestore.
   Future<SyncBatchResult> syncNow() async {
     if (isSyncing.value) {
@@ -402,12 +443,19 @@ class DebtController extends GetxController {
     errorMessage.value = null;
 
     try {
-      final result = await _debtRepository.syncPendingData();
-      isOfflineMode.value = _debtRepository.lastReadFromOffline;
+      final result = _paymentRepository != null
+          ? await _paymentRepository.syncPendingPayments()
+          : await _debtRepository.syncPendingData();
+      isOfflineMode.value = _debtRepository.lastReadFromOffline ||
+          (_paymentRepository?.lastReadFromOffline ?? false);
       if (!result.hasFailures) {
         final refreshed = await _debtRepository.getActiveDebts();
         debts.assignAll(refreshed);
         await _loadCustomersInternal();
+        await _notificationService?.syncDebtReminders(
+          debts,
+          customerNameResolver: findCustomerName,
+        );
       } else if (result.errorMessage != null) {
         errorMessage.value = result.errorMessage;
       }

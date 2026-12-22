@@ -3,6 +3,7 @@ import 'package:get/get.dart';
 import 'package:piutang/app/routes/app_routes.dart';
 import 'package:piutang/controllers/debt_controller.dart';
 import 'package:piutang/models/debt_model.dart';
+import 'package:piutang/views/widgets/piutang_bottom_nav.dart';
 
 class DebtListView extends StatefulWidget {
   const DebtListView({super.key});
@@ -110,6 +111,7 @@ class _DebtListViewState extends State<DebtListView> {
         icon: const Icon(Icons.add),
         label: const Text('Catat Utang'),
       ),
+      bottomNavigationBar: const PiutangBottomNav(currentIndex: 2),
       body: Column(
         children: [
           Obx(() {

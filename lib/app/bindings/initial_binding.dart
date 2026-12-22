@@ -5,6 +5,8 @@ import 'package:piutang/services/customer_repository.dart';
 import 'package:piutang/services/database_service.dart';
 import 'package:piutang/services/debt_repository.dart';
 import 'package:piutang/services/firestore_service.dart';
+import 'package:piutang/services/notification_service.dart';
+import 'package:piutang/services/payment_repository.dart';
 
 class InitialBinding extends Bindings {
   @override
@@ -14,6 +16,9 @@ class InitialBinding extends Bindings {
         Get.put<FirestoreService>(FirestoreService(), permanent: true);
     final databaseService =
         Get.put<DatabaseService>(DatabaseService(), permanent: true);
+    if (!Get.isRegistered<NotificationService>()) {
+      Get.put<NotificationService>(NotificationService(), permanent: true);
+    }
 
     final customerRepository = Get.put<CustomerRepository>(
       CustomerRepository(
@@ -23,11 +28,20 @@ class InitialBinding extends Bindings {
       permanent: true,
     );
 
-    Get.put<DebtRepository>(
+    final debtRepository = Get.put<DebtRepository>(
       DebtRepository(
         databaseService: databaseService,
         firestoreService: firestoreService,
         customerRepository: customerRepository,
+      ),
+      permanent: true,
+    );
+
+    Get.put<PaymentRepository>(
+      PaymentRepository(
+        databaseService: databaseService,
+        firestoreService: firestoreService,
+        debtRepository: debtRepository,
       ),
       permanent: true,
     );

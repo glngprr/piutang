@@ -100,7 +100,13 @@ void main() {
       await tester.pumpWidget(buildTestApp());
       await tester.pumpAndSettle();
 
-      expect(find.text('Profil'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.text('Profil'),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('P'), findsOneWidget);
       expect(find.text('Pak Budi'), findsOneWidget);
       expect(find.text('budi@warung.id'), findsOneWidget);
@@ -181,8 +187,11 @@ void main() {
       authController.isLoading.value = true;
       await tester.pump();
 
-      final button = tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, 'Keluar'),
+      final button = tester.widget<ButtonStyleButton>(
+        find.ancestor(
+          of: find.text('Keluar'),
+          matching: find.byWidgetPredicate((w) => w is FilledButton),
+        ),
       );
       expect(button.onPressed, isNull);
     });

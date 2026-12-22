@@ -1,6 +1,7 @@
 import 'package:path/path.dart' as p;
 import 'package:piutang/models/customer_model.dart';
 import 'package:piutang/models/debt_model.dart';
+import 'package:piutang/models/payment_model.dart';
 import 'package:sqflite/sqflite.dart';
 
 /// Rekaman pelanggan lokal yang menyimpan metadata arsip dan status sinkronisasi.
@@ -87,6 +88,42 @@ abstract class LocalDatabaseDataSource {
     List<Map<String, dynamic>> remoteRows, {
     required bool isArchived,
   });
+
+  Future<void> upsertPayment(Map<String, dynamic> row);
+
+  Future<void> saveDebtAndPayment(
+    Map<String, dynamic> debtRow,
+    Map<String, dynamic> paymentRow,
+  );
+
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    Map<String, dynamic>? previousDebtRow,
+  });
+
+  Future<int> getPendingPaymentsSumForDebt(String debtId);
+
+  Future<List<Map<String, dynamic>>> getPaymentsByDebt(
+    String userId,
+    String debtId,
+  );
+
+  Future<List<Map<String, dynamic>>> getAllPayments(String userId);
+
+  Future<Map<String, dynamic>?> getPaymentById(String paymentId);
+
+  Future<List<Map<String, dynamic>>> getPendingPayments(String userId);
+
+  Future<void> updatePaymentSyncStatus(String paymentId, String syncStatus);
+
+  Future<void> deletePaymentRow(String paymentId);
+
+  Future<void> replaceSyncedPaymentsByDebt(
+    String userId,
+    String debtId,
+    List<Map<String, dynamic>> remoteRows,
+  );
 }
 
 class _SqfliteLocalDataSource implements LocalDatabaseDataSource {
@@ -124,14 +161,31 @@ class _SqfliteLocalDataSource implements LocalDatabaseDataSource {
     return _db!;
   }
 
+  Future<void> _upsertWithoutDelete(
+    DatabaseExecutor executor,
+    String table,
+    Map<String, dynamic> row,
+  ) async {
+    final id = row['id'];
+    final updated = await executor.update(
+      table,
+      row,
+      where: 'id = ?',
+      whereArgs: <Object?>[id],
+    );
+    if (updated == 0) {
+      await executor.insert(
+        table,
+        row,
+        conflictAlgorithm: ConflictAlgorithm.abort,
+      );
+    }
+  }
+
   @override
   Future<void> upsertCustomer(Map<String, dynamic> row) async {
     final db = await _getDb();
-    await db.insert(
-      DatabaseService.customersTable,
-      row,
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await _upsertWithoutDelete(db, DatabaseService.customersTable, row);
   }
 
   @override
@@ -230,20 +284,33 @@ class _SqfliteLocalDataSource implements LocalDatabaseDataSource {
       final pendingIds =
           pendingRows.map((row) => row['id'] as String).toSet();
 
-      await txn.delete(
+      final remoteIds = <String>{};
+      for (final row in remoteRows) {
+        final id = row['id'] as String?;
+        if (id == null) continue;
+        remoteIds.add(id);
+        if (pendingIds.contains(id)) continue;
+        await _upsertWithoutDelete(txn, DatabaseService.customersTable, row);
+      }
+
+      final syncedRows = await txn.query(
         DatabaseService.customersTable,
+        columns: <String>['id'],
         where: 'user_id = ? AND is_archived = ? AND sync_status = ?',
         whereArgs: <Object?>[userId, isArchived ? 1 : 0, SyncStatus.synced],
       );
-
-      for (final row in remoteRows) {
-        final id = row['id'] as String?;
-        if (id == null || pendingIds.contains(id)) continue;
-        await txn.insert(
-          DatabaseService.customersTable,
-          row,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+      for (final row in syncedRows) {
+        final id = row['id'] as String;
+        if (remoteIds.contains(id)) continue;
+        try {
+          await txn.delete(
+            DatabaseService.customersTable,
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+        } on DatabaseException {
+          // Pertahankan baris yang masih direferensikan oleh utang (ON DELETE RESTRICT).
+        }
       }
     });
   }
@@ -251,11 +318,7 @@ class _SqfliteLocalDataSource implements LocalDatabaseDataSource {
   @override
   Future<void> upsertDebt(Map<String, dynamic> row) async {
     final db = await _getDb();
-    await db.insert(
-      DatabaseService.debtsTable,
-      row,
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+    await _upsertWithoutDelete(db, DatabaseService.debtsTable, row);
   }
 
   @override
@@ -355,20 +418,205 @@ class _SqfliteLocalDataSource implements LocalDatabaseDataSource {
       final pendingIds =
           pendingRows.map((row) => row['id'] as String).toSet();
 
-      await txn.delete(
+      final remoteIds = <String>{};
+      for (final row in remoteRows) {
+        final id = row['id'] as String?;
+        if (id == null) continue;
+        remoteIds.add(id);
+        if (pendingIds.contains(id)) continue;
+        await _upsertWithoutDelete(txn, DatabaseService.debtsTable, row);
+      }
+
+      final syncedRows = await txn.query(
         DatabaseService.debtsTable,
+        columns: <String>['id'],
         where: 'user_id = ? AND is_archived = ? AND sync_status = ?',
         whereArgs: <Object?>[userId, isArchived ? 1 : 0, SyncStatus.synced],
+      );
+      for (final row in syncedRows) {
+        final id = row['id'] as String;
+        if (remoteIds.contains(id)) continue;
+        try {
+          await txn.delete(
+            DatabaseService.debtsTable,
+            where: 'id = ?',
+            whereArgs: <Object?>[id],
+          );
+        } on DatabaseException {
+          // Pertahankan baris utang yang masih direferensikan oleh riwayat pembayaran.
+        }
+      }
+    });
+  }
+
+  @override
+  Future<void> upsertPayment(Map<String, dynamic> row) async {
+    final db = await _getDb();
+    await _upsertWithoutDelete(db, DatabaseService.paymentsTable, row);
+  }
+
+  @override
+  Future<void> saveDebtAndPayment(
+    Map<String, dynamic> debtRow,
+    Map<String, dynamic> paymentRow,
+  ) async {
+    final db = await _getDb();
+    await db.transaction((txn) async {
+      await _upsertWithoutDelete(txn, DatabaseService.debtsTable, debtRow);
+      await _upsertWithoutDelete(txn, DatabaseService.paymentsTable, paymentRow);
+    });
+  }
+
+  @override
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    Map<String, dynamic>? previousDebtRow,
+  }) async {
+    final db = await _getDb();
+    await db.transaction((txn) async {
+      await txn.delete(
+        DatabaseService.paymentsTable,
+        where: 'id = ?',
+        whereArgs: <Object?>[paymentId],
+      );
+      if (previousDebtRow != null) {
+        await _upsertWithoutDelete(
+          txn,
+          DatabaseService.debtsTable,
+          previousDebtRow,
+        );
+      } else {
+        await txn.delete(
+          DatabaseService.debtsTable,
+          where: 'id = ?',
+          whereArgs: <Object?>[debtId],
+        );
+      }
+    });
+  }
+
+  @override
+  Future<int> getPendingPaymentsSumForDebt(String debtId) async {
+    final db = await _getDb();
+    final rows = await db.query(
+      DatabaseService.paymentsTable,
+      columns: <String>['amount'],
+      where: 'debt_id = ? AND sync_status != ?',
+      whereArgs: <Object?>[debtId, SyncStatus.synced],
+    );
+    int sum = 0;
+    for (final row in rows) {
+      final amount = row['amount'];
+      if (amount is int) {
+        sum += amount;
+      }
+    }
+    return sum;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getPaymentsByDebt(
+    String userId,
+    String debtId,
+  ) async {
+    final db = await _getDb();
+    return db.query(
+      DatabaseService.paymentsTable,
+      where: 'user_id = ? AND debt_id = ?',
+      whereArgs: <Object?>[userId, debtId],
+      orderBy: 'payment_date DESC, updated_at DESC',
+    );
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getAllPayments(String userId) async {
+    final db = await _getDb();
+    return db.query(
+      DatabaseService.paymentsTable,
+      where: 'user_id = ?',
+      whereArgs: <Object?>[userId],
+      orderBy: 'payment_date DESC, updated_at DESC',
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>?> getPaymentById(String paymentId) async {
+    final db = await _getDb();
+    final rows = await db.query(
+      DatabaseService.paymentsTable,
+      where: 'id = ?',
+      whereArgs: <Object?>[paymentId],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> getPendingPayments(String userId) async {
+    final db = await _getDb();
+    return db.query(
+      DatabaseService.paymentsTable,
+      where: 'user_id = ? AND sync_status != ?',
+      whereArgs: <Object?>[userId, SyncStatus.synced],
+      orderBy: 'updated_at ASC',
+    );
+  }
+
+  @override
+  Future<void> updatePaymentSyncStatus(
+    String paymentId,
+    String syncStatus,
+  ) async {
+    final db = await _getDb();
+    await db.update(
+      DatabaseService.paymentsTable,
+      <String, dynamic>{
+        'sync_status': syncStatus,
+        'updated_at': DateTime.now().toIso8601String(),
+      },
+      where: 'id = ?',
+      whereArgs: <Object?>[paymentId],
+    );
+  }
+
+  @override
+  Future<void> deletePaymentRow(String paymentId) async {
+    final db = await _getDb();
+    await db.delete(
+      DatabaseService.paymentsTable,
+      where: 'id = ?',
+      whereArgs: <Object?>[paymentId],
+    );
+  }
+
+  @override
+  Future<void> replaceSyncedPaymentsByDebt(
+    String userId,
+    String debtId,
+    List<Map<String, dynamic>> remoteRows,
+  ) async {
+    final db = await _getDb();
+    await db.transaction((txn) async {
+      final pendingRows = await txn.query(
+        DatabaseService.paymentsTable,
+        columns: <String>['id'],
+        where: 'user_id = ? AND debt_id = ? AND sync_status != ?',
+        whereArgs: <Object?>[userId, debtId, SyncStatus.synced],
+      );
+      final pendingIds =
+          pendingRows.map((row) => row['id'] as String).toSet();
+
+      await txn.delete(
+        DatabaseService.paymentsTable,
+        where: 'user_id = ? AND debt_id = ? AND sync_status = ?',
+        whereArgs: <Object?>[userId, debtId, SyncStatus.synced],
       );
 
       for (final row in remoteRows) {
         final id = row['id'] as String?;
         if (id == null || pendingIds.contains(id)) continue;
-        await txn.insert(
-          DatabaseService.debtsTable,
-          row,
-          conflictAlgorithm: ConflictAlgorithm.replace,
-        );
+        await _upsertWithoutDelete(txn, DatabaseService.paymentsTable, row);
       }
     });
   }
@@ -563,10 +811,88 @@ class DatabaseService {
     );
   }
 
-  /// Menghitung total record (pelanggan + utang) yang menunggu sinkronisasi.
+  // --- OPERASI LOKAL PEMBAYARAN (PAYMENTS) ---
+
+  Future<void> savePayment(PaymentModel payment) {
+    return _dataSource.upsertPayment(payment.toSqliteMap());
+  }
+
+  Future<void> saveDebtAndPayment(DebtModel debt, PaymentModel payment) {
+    return _dataSource.saveDebtAndPayment(
+      debt.toSqliteMap(),
+      payment.toSqliteMap(),
+    );
+  }
+
+  Future<void> rollbackPaymentAndRestoreDebt({
+    required String paymentId,
+    required String debtId,
+    DebtModel? previousDebt,
+  }) {
+    return _dataSource.rollbackPaymentAndRestoreDebt(
+      paymentId: paymentId,
+      debtId: debtId,
+      previousDebtRow: previousDebt?.toSqliteMap(),
+    );
+  }
+
+  Future<int> getPendingPaymentsSumForDebt(String debtId) {
+    return _dataSource.getPendingPaymentsSumForDebt(debtId);
+  }
+
+  Future<List<PaymentModel>> getPaymentsByDebt(
+    String userId,
+    String debtId,
+  ) async {
+    final rows = await _dataSource.getPaymentsByDebt(userId, debtId);
+    final payments = rows.map(PaymentModel.fromMap).toList();
+    payments.sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
+    return payments;
+  }
+
+  Future<List<PaymentModel>> getAllPayments(String userId) async {
+    final rows = await _dataSource.getAllPayments(userId);
+    final payments = rows.map(PaymentModel.fromMap).toList();
+    payments.sort((a, b) => b.paymentDate.compareTo(a.paymentDate));
+    return payments;
+  }
+
+  Future<PaymentModel?> getPaymentById(String paymentId) async {
+    final row = await _dataSource.getPaymentById(paymentId);
+    return row == null ? null : PaymentModel.fromMap(row);
+  }
+
+  Future<List<PaymentModel>> getPendingPayments(String userId) async {
+    final rows = await _dataSource.getPendingPayments(userId);
+    return rows.map(PaymentModel.fromMap).toList();
+  }
+
+  Future<void> markPaymentSynced(String paymentId) {
+    return _dataSource.updatePaymentSyncStatus(paymentId, SyncStatus.synced);
+  }
+
+  Future<void> removePaymentLocally(String paymentId) {
+    return _dataSource.deletePaymentRow(paymentId);
+  }
+
+  Future<void> cacheRemotePaymentsByDebt(
+    String userId,
+    String debtId,
+    List<PaymentModel> payments,
+  ) {
+    final rows = payments
+        .map((p) => p.copyWith(syncStatus: SyncStatus.synced).toSqliteMap())
+        .toList();
+    return _dataSource.replaceSyncedPaymentsByDebt(userId, debtId, rows);
+  }
+
+  /// Menghitung total record (pelanggan + utang + pembayaran) yang menunggu sinkronisasi.
   Future<int> countPendingSync(String userId) async {
     final pendingCustomers = await _dataSource.getPendingCustomers(userId);
     final pendingDebts = await _dataSource.getPendingDebts(userId);
-    return pendingCustomers.length + pendingDebts.length;
+    final pendingPayments = await _dataSource.getPendingPayments(userId);
+    return pendingCustomers.length +
+        pendingDebts.length +
+        pendingPayments.length;
   }
 }
